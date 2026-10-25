@@ -1,0 +1,161 @@
+import XCTest
+import CanvasKit
+@testable import BrushKit
+
+/// Expected values come from tools/refmodel.py, computed independently of this code.
+/// Pixel values allow +/- 1 because the model rounds coverage through Float exactly like this code,
+/// but a compiler may fuse multiply-adds differently.
+final class StampPlannerTests: XCTestCase {
+    func testLShapedPathGivesNineStampsTwoAndAHalfApart() {
+        var p = StampPlanner(settings: BrushSettings(size: 10, hardness: 1, spacing: 0.25, minScale: 0, smoothing: 0))
+        let all = p.begin(x: 0, y: 0, pressure: 1) + p.append(x: 10, y: 0, pressure: 1) + p.append(x: 10, y: 10, pressure: 1)
+        XCTAssertEqual(all.count, 9)
+        XCTAssertEqual(all[0...4].map { $0.x }, [0, 2.5, 5, 7.5, 10])
+        for s in all { XCTAssertEqual(s.radius, 5, accuracy: 1e-12) }
+    }
+
+    func testSplittingASegmentDoesNotMoveStamps() {
+        let settings = BrushSettings(size: 10, hardness: 1, spacing: 0.25, minScale: 0, smoothing: 0)
+        var a = StampPlanner(settings: settings)
+        var b = StampPlanner(settings: settings)
+        let one = a.begin(x: 0, y: 0, pressure: 1) + a.append(x: 20, y: 0, pressure: 1)
+        let many = b.begin(x: 0, y: 0, pressure: 1) + b.append(x: 7, y: 0, pressure: 1)
+            + b.append(x: 13, y: 0, pressure: 1) + b.append(x: 20, y: 0, pressure: 1)
+        XCTAssertEqual(one.count, many.count)
+        for (p, q) in zip(one, many) { XCTAssertEqual(p.x, q.x, accuracy: 1e-9) }
+    }
+
+    func testPressureRampGolden() {
+        // refmodel: size 20, spacing 0.3, minScale 0.2, pressure 0.2 -> 0.9 over a 30,40 segment
+        var p = StampPlanner(settings: BrushSettings(size: 20, hardness: 1, spacing: 0.3, minScale: 0.2, smoothing: 0))
+        let all = p.begin(x: 0, y: 0, pressure: 0.2) + p.append(x: 30, y: 40, pressure: 0.9)
+        XCTAssertEqual(all.count, 15)
+        XCTAssertEqual(all[0].radius, 3.6, accuracy: 1e-6)
+        XCTAssertEqual(all[1].x, 1.296, accuracy: 1e-6)
+        XCTAssertEqual(all[1].y, 1.728, accuracy: 1e-6)
+        XCTAssertEqual(all[1].radius, 3.84192, accuracy: 1e-6)
+        XCTAssertEqual(all[2].x, 2.679091, accuracy: 1e-6)
+        XCTAssertEqual(all[3].radius, 4.375624, accuracy: 1e-6)
+        XCTAssertEqual(all[14].x, 28.651982, accuracy: 1e-6)
+        XCTAssertEqual(all[14].y, 38.202643, accuracy: 1e-6)
+        XCTAssertEqual(all[14].radius, 8.94837, accuracy: 1e-6)
+        XCTAssertEqual(p.distanceSinceLastStamp, 2.246696, accuracy: 1e-6)
+    }
+
+    func testRadiusNeverBelowHalfAPixel() {
+        let s = BrushSettings(size: 1, minScale: 0)
+        XCTAssertEqual(s.radius(pressure: 0), 0.5)
+    }
+}
+
+final class StrokeEngineTests: XCTestCase {
+    private let red = PaintColor(r: 255, g: 0, b: 0)
+
+    private func hardSettings(opacity: Double = 1, erase: Bool = false, size: Double = 8) -> BrushSettings {
+        BrushSettings(kind: erase ? .erase : .paint, size: size, hardness: 1, spacing: 0.1,
+                      opacity: opacity, minScale: 0, smoothing: 0)
+    }
+
+    private func near(_ p: (r: UInt8, g: UInt8, b: UInt8, a: UInt8), _ e: [Int], _ message: String = "",
+                      file: StaticString = #filePath, line: UInt = #line) {
+        for (got, want) in zip([p.r, p.g, p.b, p.a].map(Int.init), e) {
+            XCTAssertLessThanOrEqual(abs(got - want), 1, "\(message) got \([p.r, p.g, p.b, p.a]) want \(e)", file: file, line: line)
+        }
+    }
+
+    func testSingleStampGolden() {
+        let layer = TileStore(width: 32, height: 32)
+        let e = StrokeEngine(layer: layer, settings: hardSettings(), color: red)
+        e.begin(x: 16, y: 16, pressure: 1)
+        e.end(history: nil)
+        near(layer.pixel(x: 16, y: 16), [255, 0, 0, 255], "inside")
+        near(layer.pixel(x: 19, y: 16), [114, 0, 0, 114], "edge")
+        near(layer.pixel(x: 20, y: 16), [0, 0, 0, 0], "outside")
+        near(layer.pixel(x: 0, y: 0), [0, 0, 0, 0], "far")
+    }
+
+    func testOpacityCapsOverlappingStamps() {
+        let layer = TileStore(width: 32, height: 32)
+        let e = StrokeEngine(layer: layer, settings: hardSettings(opacity: 0.5), color: PaintColor(r: 0, g: 0, b: 255))
+        e.begin(x: 16, y: 16, pressure: 1)
+        for i in 1..<40 { e.append(x: 16 + Double(i) * 0.1, y: 16, pressure: 1) }
+        e.end(history: nil)
+        near(layer.pixel(x: 18, y: 16), [0, 0, 128, 128])
+    }
+
+    func testBeginReportsDirtyRectInsideTheCanvas() {
+        let layer = TileStore(width: 32, height: 32)
+        let e = StrokeEngine(layer: layer, settings: hardSettings(), color: red)
+        let rect = e.begin(x: 16, y: 16, pressure: 1)
+        XCTAssertNotNil(rect)
+        if let r = rect {
+            XCTAssertGreaterThanOrEqual(r.x0, 0)
+            XCTAssertLessThanOrEqual(r.x1, 32)
+            XCTAssertTrue(r.x0 <= 16 && r.x1 >= 17 && r.y0 <= 16 && r.y1 >= 17)
+        }
+    }
+
+    func testStrokeOffTheCanvasDoesNothingAndDoesNotCrash() {
+        let layer = TileStore(width: 32, height: 32)
+        let e = StrokeEngine(layer: layer, settings: hardSettings(), color: red)
+        XCTAssertNil(e.begin(x: -100, y: -100, pressure: 1))
+        e.end(history: nil)
+        XCTAssertTrue(layer.tiles.isEmpty)
+    }
+
+    func testEraserCentreClearsAndSameSizeLeavesFaintResidue() {
+        let layer = TileStore(width: 32, height: 32)
+        let h = UndoHistory()
+        let paint = StrokeEngine(layer: layer, settings: hardSettings(), color: red)
+        paint.begin(x: 16, y: 16, pressure: 1)
+        paint.end(history: h)
+        let erase = StrokeEngine(layer: layer, settings: hardSettings(erase: true), color: red)
+        erase.begin(x: 16, y: 16, pressure: 1)
+        erase.end(history: h)
+        near(layer.pixel(x: 16, y: 16), [0, 0, 0, 0], "centre")
+        let residue = Int(layer.pixel(x: 19, y: 16).a)
+        XCTAssertGreaterThan(residue, 0)          // refmodel: 63
+        XCTAssertLessThanOrEqual(residue, 64)
+    }
+
+    func testBiggerEraserEmptiesTileAndTileIsDropped() {
+        let layer = TileStore(width: 32, height: 32)
+        let paint = StrokeEngine(layer: layer, settings: hardSettings(), color: red)
+        paint.begin(x: 16, y: 16, pressure: 1)
+        paint.end(history: nil)
+        let erase = StrokeEngine(layer: layer, settings: hardSettings(erase: true, size: 12), color: red)
+        erase.begin(x: 16, y: 16, pressure: 1)
+        erase.end(history: nil)
+        XCTAssertTrue(layer.tiles.isEmpty)
+    }
+
+    func testStrokeAcrossTileBoundaryUndoesAndRedoesExactly() {
+        let layer = TileStore(width: 600, height: 300)
+        let h = UndoHistory()
+        let before = layer.snapshot()
+        let e = StrokeEngine(layer: layer, settings: hardSettings(size: 30),
+                             color: PaintColor(r: 10, g: 20, b: 30))
+        e.begin(x: 250, y: 100, pressure: 1)
+        e.append(x: 270, y: 100, pressure: 1)
+        let touched = e.end(history: h)
+        XCTAssertGreaterThanOrEqual(touched.count, 2)
+        let after = layer.snapshot()
+        XCTAssertGreaterThanOrEqual(after.count, 2)
+
+        h.undo(on: layer)
+        XCTAssertEqual(layer.snapshot(), before)
+        h.redo(on: layer)
+        XCTAssertEqual(layer.snapshot(), after)
+    }
+
+    func testCancelRestoresTheLayer() {
+        let layer = TileStore(width: 64, height: 64)
+        layer.setPixel(x: 5, y: 5, r: 1, g: 2, b: 3, a: 255)
+        let before = layer.snapshot()
+        let e = StrokeEngine(layer: layer, settings: hardSettings(), color: red)
+        e.begin(x: 5, y: 5, pressure: 1)
+        e.append(x: 40, y: 40, pressure: 1)
+        e.cancel()
+        XCTAssertEqual(layer.snapshot(), before)
+    }
+}
