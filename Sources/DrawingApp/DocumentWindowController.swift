@@ -23,7 +23,8 @@ private final class StatusBarView: NSView {
 
 /// One window per artwork (S04): the canvas, a status bar, autosave and PNG export.
 final class DocumentWindowController: NSWindowController, NSWindowDelegate {
-    let document: DrawingDocument
+    /// Named `drawing`, not `document`: NSWindowController already has a `document` property.
+    let drawing: DrawingDocument
     var onClose: ((DocumentWindowController) -> Void)?
 
     private let canvas: CanvasView
@@ -33,7 +34,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private static let autosaveDelay: TimeInterval = 2
 
     init(document: DrawingDocument) {
-        self.document = document
+        self.drawing = document
         self.canvas = CanvasView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), document: document)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
@@ -64,7 +65,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         statusLabel.font = NSFont.monospacedSystemFont(ofSize: Tokens.TypeSize.caption, weight: .medium)
         statusLabel.textColor = Tokens.NS.textMuted
         statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.stringValue = "Paint   size \(Int(document.brushSize)) px"
+        statusLabel.stringValue = "Paint   size \(Int(drawing.brushSize)) px"
 
         bar.addSubview(statusLabel)
         content.addSubview(canvas)
@@ -101,13 +102,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     func saveNow() -> Bool {
         autosaveTimer?.invalidate()
         autosaveTimer = nil
-        guard document.isEdited else { return true }
+        guard drawing.isEdited else { return true }
         do {
-            try document.save()
+            try drawing.save()
             window?.isDocumentEdited = false
             return true
         } catch {
-            presentError(error)
+            showSaveError(error)
             return false
         }
     }
@@ -118,16 +119,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard let window = window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(document.title).png"
+        panel.nameFieldStringValue = "\(drawing.title).png"
         panel.prompt = "Export"
         panel.message = "Export the whole canvas as a PNG image."
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let self = self else { return }
             do {
-                try self.document.exportPNG(to: url)
+                try self.drawing.exportPNG(to: url)
                 self.flashStatus("Exported \(url.lastPathComponent)")
             } catch {
-                self.presentError(error)
+                self.showSaveError(error)
             }
         }
     }
@@ -137,7 +138,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         statusResetTimer?.invalidate()
         statusResetTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
             guard let self = self else { return }
-            self.statusLabel.stringValue = "Paint   size \(Int(self.document.brushSize)) px"
+            self.statusLabel.stringValue = "Paint   size \(Int(self.drawing.brushSize)) px"
         }
     }
 
@@ -153,10 +154,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         onClose?(self)
     }
 
-    private func presentError(_ error: Error) {
+    /// Named `showSaveError`, not `presentError`: NSResponder already has a `presentError`.
+    private func showSaveError(_ error: Error) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Couldn't save \"\(document.title)\""
+        alert.messageText = "Couldn't save \"\(drawing.title)\""
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "OK")
         alert.runModal()

@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func open(_ url: URL) {
-        if let existing = controllers.first(where: { $0.document.url == url }) {
+        if let existing = controllers.first(where: { $0.drawing.url == url }) {
             existing.window?.makeKeyAndOrderFront(nil)
             return
         }
