@@ -1,0 +1,240 @@
+import AppKit
+import MetalKit
+import CanvasKit
+import BrushKit
+import InputKit
+
+/// The drawing surface (S04). Takes pen, mouse and trackpad input, turns it into strokes on the document,
+/// and owns the viewport (zoom, pan, rotate). Flipped, so view points and canvas pixels both have y pointing down.
+final class CanvasView: MTKView {
+    private let document: DrawingDocument
+    private var renderer: MetalCanvasRenderer!
+    private var viewport: Viewport
+    private var pressureSimulator = PressureSimulator()
+    private var strokeActive = false
+    private var hasFitted = false
+
+    /// Called after something that should be saved changes (a stroke, undo, redo).
+    var onEdited: (() -> Void)?
+    /// Text for the status bar.
+    var onStatus: ((String) -> Void)?
+
+    init(frame: NSRect, document: DrawingDocument) {
+        self.document = document
+        self.viewport = Viewport(viewSize: Vec2(Double(max(frame.width, 1)), Double(max(frame.height, 1))))
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            fatalError("This Mac has no Metal GPU, which the canvas needs.")
+        }
+        super.init(frame: frame, device: device)
+        colorPixelFormat = .bgra8Unorm
+        colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        framebufferOnly = true
+        isPaused = true
+        enableSetNeedsDisplay = true
+        applyTheme()
+        guard let r = MetalCanvasRenderer(view: self, document: document, viewport: viewport) else {
+            fatalError("The canvas renderer could not start (Metal pipeline failed to build).")
+        }
+        renderer = r
+        delegate = r
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("CanvasView is created in code")
+    }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // MARK: layout, appearance
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        viewport.resize(to: Vec2(Double(max(newSize.width, 1)), Double(max(newSize.height, 1))))
+        if !hasFitted && newSize.width > 100 && newSize.height > 100 {
+            hasFitted = true
+            viewport.fit(canvasWidth: Double(document.canvasWidth), canvasHeight: Double(document.canvasHeight))
+        }
+        redraw()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme()
+        redraw()
+    }
+
+    private func applyTheme() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let c = Tokens.NS.bg.usingColorSpace(.deviceRGB) ?? NSColor.black
+            self.clearColor = MTLClearColor(red: Double(c.redComponent), green: Double(c.greenComponent),
+                                            blue: Double(c.blueComponent), alpha: 1)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
+    private func redraw() {
+        renderer?.viewport = viewport
+        draw()
+    }
+
+    // MARK: pen, mouse, trackpad
+
+    private func point(of event: NSEvent) -> Vec2 {
+        let p = convert(event.locationInWindow, from: nil)
+        return Vec2(Double(p.x), Double(p.y))
+    }
+
+    private func pressure(of event: NSEvent, at p: Vec2) -> Double {
+        if event.subtype == .tabletPoint { return Double(event.pressure) }
+        return pressureSimulator.pressure(x: p.x, y: p.y, time: event.timestamp)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        pressureSimulator.reset()
+        let p = point(of: event)
+        let c = viewport.viewToCanvas(p)
+        strokeActive = true
+        if let dirty = document.beginStroke(x: c.x, y: c.y, pressure: pressure(of: event, at: p)) {
+            renderer.upload(dirty)
+        }
+        redraw()
+        reportPointer(p, pressure: nil)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard strokeActive else { return }
+        let p = point(of: event)
+        let c = viewport.viewToCanvas(p)
+        let pr = pressure(of: event, at: p)
+        if let dirty = document.continueStroke(x: c.x, y: c.y, pressure: pr) {
+            renderer.upload(dirty)
+        }
+        redraw()
+        reportPointer(p, pressure: pr)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard strokeActive else { return }
+        strokeActive = false
+        if document.endStroke() { onEdited?() }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        reportPointer(point(of: event), pressure: nil)
+    }
+
+    // MARK: navigation. Pinch zooms, twist rotates, two-finger scroll pans, Command + scroll zooms.
+
+    override func magnify(with event: NSEvent) {
+        viewport.applyZoom(factor: 1 + Double(event.magnification), about: point(of: event))
+        redraw()
+        reportView()
+    }
+
+    override func rotate(with event: NSEvent) {
+        // NSEvent.rotation is counter-clockwise degrees; Viewport rotation is clockwise radians.
+        // The sign has not been checked on a real trackpad. Flip it here if the canvas turns the wrong way.
+        viewport.applyRotation(delta: -Double(event.rotation) * .pi / 180, about: point(of: event))
+        redraw()
+        reportView()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let scale = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
+        if event.modifierFlags.contains(.command) {
+            viewport.applyZoom(factor: exp(Double(event.scrollingDeltaY) * scale * 0.005), about: point(of: event))
+        } else {
+            viewport.pan(byView: Vec2(Double(event.scrollingDeltaX) * scale, Double(event.scrollingDeltaY) * scale))
+        }
+        redraw()
+        reportView()
+    }
+
+    // MARK: menu actions (reached through the responder chain)
+
+    @objc func undo(_ sender: Any?) {
+        guard !strokeActive, let rect = document.undo() else { return }
+        renderer.upload(rect)
+        redraw()
+        onEdited?()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard !strokeActive, let rect = document.redo() else { return }
+        renderer.upload(rect)
+        redraw()
+        onEdited?()
+    }
+
+    @objc func zoomIn(_ sender: Any?) { zoomAtCentre(1.25) }
+    @objc func zoomOut(_ sender: Any?) { zoomAtCentre(0.8) }
+
+    @objc func fitCanvas(_ sender: Any?) {
+        viewport.fit(canvasWidth: Double(document.canvasWidth), canvasHeight: Double(document.canvasHeight))
+        redraw()
+        reportView()
+    }
+
+    /// One canvas pixel per screen pixel.
+    @objc func actualSize(_ sender: Any?) {
+        let scale = Double(window?.backingScaleFactor ?? 1)
+        let centre = Vec2(viewport.viewSize.x / 2, viewport.viewSize.y / 2)
+        viewport.applyZoom(factor: (1 / scale) / viewport.zoom, about: centre)
+        redraw()
+        reportView()
+    }
+
+    @objc func selectPaint(_ sender: Any?) { document.tool = .paint; reportView() }
+    @objc func selectErase(_ sender: Any?) { document.tool = .erase; reportView() }
+
+    /// [ and ] change the size by 5 percent, as in the shortcut list (recon, src 5).
+    @objc func brushSmaller(_ sender: Any?) { document.brushSize = max(1, document.brushSize * 0.95); reportView() }
+    @objc func brushLarger(_ sender: Any?) { document.brushSize = min(1000, document.brushSize / 0.95); reportView() }
+
+    private func zoomAtCentre(_ factor: Double) {
+        viewport.applyZoom(factor: factor, about: Vec2(viewport.viewSize.x / 2, viewport.viewSize.y / 2))
+        redraw()
+        reportView()
+    }
+
+    // MARK: status text
+
+    private func reportView() {
+        let zoomPercent = Int((viewport.zoom * 100).rounded())
+        let tool = document.tool == .paint ? "Paint" : "Erase"
+        onStatus?("\(tool)   size \(Int(document.brushSize.rounded())) px   zoom \(zoomPercent)%")
+    }
+
+    private func reportPointer(_ p: Vec2, pressure: Double?) {
+        let c = viewport.viewToCanvas(p)
+        let zoomPercent = Int((viewport.zoom * 100).rounded())
+        var text = "x \(Int(c.x.rounded()))  y \(Int(c.y.rounded()))   zoom \(zoomPercent)%   size \(Int(document.brushSize.rounded())) px"
+        if let pr = pressure { text += "   pressure \(String(format: "%.2f", pr))" }
+        onStatus?(text)
+    }
+}
+
+extension CanvasView: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)): return document.canUndo && !strokeActive
+        case #selector(redo(_:)): return document.canRedo && !strokeActive
+        case #selector(selectPaint(_:)): item.state = document.tool == .paint ? .on : .off; return true
+        case #selector(selectErase(_:)): item.state = document.tool == .erase ? .on : .off; return true
+        default: return true
+        }
+    }
+}
