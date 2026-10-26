@@ -4,6 +4,7 @@ import AppKit
 private final class GalleryCell: NSTableCellView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
+    private let thumbnail = NSImageView()
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -17,9 +18,22 @@ private final class GalleryCell: NSTableCellView {
         stack.alignment = .leading
         stack.spacing = Tokens.Space.s1
         stack.translatesAutoresizingMaskIntoConstraints = false
+        thumbnail.imageScaling = .scaleProportionallyUpOrDown
+        thumbnail.wantsLayer = true
+        thumbnail.layer?.cornerRadius = Tokens.Radius.sm
+        thumbnail.layer?.masksToBounds = true
+        thumbnail.layer?.borderWidth = 1
+        thumbnail.layer?.borderColor = Tokens.NS.border.cgColor
+        thumbnail.setAccessibilityLabel("Preview of the artwork")
+        thumbnail.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(thumbnail)
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Tokens.Space.s3),
+            thumbnail.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Tokens.Space.s3),
+            thumbnail.centerYAnchor.constraint(equalTo: centerYAnchor),
+            thumbnail.widthAnchor.constraint(equalToConstant: 64),
+            thumbnail.heightAnchor.constraint(equalToConstant: 64),
+            stack.leadingAnchor.constraint(equalTo: thumbnail.trailingAnchor, constant: Tokens.Space.s4),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Tokens.Space.s3),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -33,12 +47,13 @@ private final class GalleryCell: NSTableCellView {
         let exists = FileManager.default.fileExists(atPath: url.path)
         nameLabel.stringValue = url.deletingPathExtension().lastPathComponent
         nameLabel.textColor = exists ? Tokens.NS.text : Tokens.NS.textMuted
+        let thumbURL = url.appendingPathComponent("thumbnail.png")
+        thumbnail.image = exists ? NSImage(contentsOf: thumbURL) : nil
         detailLabel.stringValue = exists ? url.deletingLastPathComponent().path : "Can't find this file. It may have been moved or deleted."
     }
 }
 
-/// S01 in the slice: the artworks you opened or made recently, with New canvas and Open. Thumbnails,
-/// stacks, search and drag-and-drop import are milestone 2a.
+/// S01 in the slice: the artworks you opened or made recently, with New canvas and Open. Stacks, search and drag-and-drop import are milestone 2a.
 final class GalleryWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     var onNew: (() -> Void)?
     var onOpenFile: (() -> Void)?
@@ -82,7 +97,7 @@ final class GalleryWindowController: NSWindowController, NSTableViewDataSource, 
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.headerView = nil
-        table.rowHeight = 52
+        table.rowHeight = 80
         table.dataSource = self
         table.delegate = self
         table.target = self
