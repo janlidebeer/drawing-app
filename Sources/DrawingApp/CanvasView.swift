@@ -163,6 +163,15 @@ final class CanvasView: MTKView {
         reportView()
     }
 
+    /// Re-flatten the whole canvas, after a layer was shown, hidden, moved, deleted or changed in opacity.
+    func refreshAll() {
+        renderer.upload(document.fullRect)
+        redraw()
+    }
+
+    /// Called when the brush, tool or colour changed from outside the canvas (the side panel).
+    func brushDidChange() { reportView() }
+
     // MARK: menu actions (reached through the responder chain)
 
     @objc func undo(_ sender: Any?) {
@@ -178,6 +187,9 @@ final class CanvasView: MTKView {
         redraw()
         onEdited?()
     }
+
+    @objc func newLayer(_ sender: Any?) { document.addLayer() }
+    @objc func removeLayer(_ sender: Any?) { document.deleteActiveLayer() }
 
     @objc func zoomIn(_ sender: Any?) { zoomAtCentre(1.25) }
     @objc func zoomOut(_ sender: Any?) { zoomAtCentre(0.8) }
@@ -234,6 +246,8 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(redo(_:)): return document.canRedo && !strokeActive
         case #selector(selectPaint(_:)): item.state = document.tool == .paint ? .on : .off; return true
         case #selector(selectErase(_:)): item.state = document.tool == .erase ? .on : .off; return true
+        case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive
+        case #selector(newLayer(_:)): return !strokeActive
         default: return true
         }
     }

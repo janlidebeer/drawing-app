@@ -23,11 +23,11 @@ private final class StatusBarView: NSView {
 
 /// One window per artwork (S04): the canvas, a status bar, autosave and PNG export.
 final class DocumentWindowController: NSWindowController, NSWindowDelegate {
-    /// Named `drawing`, not `document`: NSWindowController already has a `document` property.
     let drawing: DrawingDocument
     var onClose: ((DocumentWindowController) -> Void)?
 
     private let canvas: CanvasView
+    private let inspector: InspectorView
     private let statusLabel = NSTextField(labelWithString: "")
     private var autosaveTimer: Timer?
     private var statusResetTimer: Timer?
@@ -36,6 +36,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     init(document: DrawingDocument) {
         self.drawing = document
         self.canvas = CanvasView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), document: document)
+        self.inspector = InspectorView(document: document)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -50,6 +51,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
         canvas.onEdited = { [weak self] in self?.documentDidChange() }
         canvas.onStatus = { [weak self] text in self?.statusLabel.stringValue = text }
+        document.onBrushChanged = { [weak self] in
+            self?.inspector.refreshBrush()
+            self?.canvas.brushDidChange()
+        }
+        document.onLayersChanged = { [weak self] in
+            self?.inspector.refreshLayers()
+            self?.canvas.refreshAll()
+            self?.documentDidChange()
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -61,6 +71,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let bar = StatusBarView(frame: .zero)
         canvas.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
+        inspector.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = NSFont.monospacedSystemFont(ofSize: Tokens.TypeSize.caption, weight: .medium)
         statusLabel.textColor = Tokens.NS.textMuted
@@ -69,12 +80,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
         bar.addSubview(statusLabel)
         content.addSubview(canvas)
+        content.addSubview(inspector)
         content.addSubview(bar)
         NSLayoutConstraint.activate([
             canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: inspector.leadingAnchor),
             canvas.topAnchor.constraint(equalTo: content.topAnchor),
             canvas.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            inspector.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            inspector.topAnchor.constraint(equalTo: content.topAnchor),
+            inspector.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            inspector.widthAnchor.constraint(equalToConstant: Tokens.Layout.inspectorDefault),
             bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -105,6 +121,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard drawing.isEdited else { return true }
         do {
             try drawing.save()
+            drawing.writeThumbnailIfStale()
             window?.isDocumentEdited = false
             return true
         } catch {
@@ -154,7 +171,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         onClose?(self)
     }
 
-    /// Named `showSaveError`, not `presentError`: NSResponder already has a `presentError`.
     private func showSaveError(_ error: Error) {
         let alert = NSAlert()
         alert.alertStyle = .warning

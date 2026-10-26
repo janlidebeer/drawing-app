@@ -9,6 +9,7 @@ enum MenuBuilder {
         main.addItem(submenuItem(fileMenu(target: target)))
         main.addItem(submenuItem(editMenu()))
         main.addItem(submenuItem(toolMenu()))
+        main.addItem(submenuItem(layerMenu()))
         main.addItem(submenuItem(viewMenu()))
 
         let window = windowMenu(target: target)
@@ -82,6 +83,13 @@ enum MenuBuilder {
         m.addItem(.separator())
         m.addItem(item("Smaller Brush", Selector(("brushSmaller:")), "[", []))
         m.addItem(item("Larger Brush", Selector(("brushLarger:")), "]", []))
+        return m
+    }
+
+    private static func layerMenu() -> NSMenu {
+        let m = NSMenu(title: "Layer")
+        m.addItem(item("New Layer", Selector(("newLayer:")), "n", [.command, .shift]))
+        m.addItem(item("Delete Layer", Selector(("removeLayer:")), ""))
         return m
     }
 
