@@ -238,8 +238,8 @@ final class InspectorView: NSView, NSTextFieldDelegate {
 
         iconButton(addButton, symbol: "plus", label: "Add layer", action: #selector(addLayer))
         iconButton(deleteButton, symbol: "trash", label: "Delete layer", action: #selector(deleteLayer))
-        iconButton(upButton, symbol: "arrow.up", label: "Move layer up", action: #selector(moveUp))
-        iconButton(downButton, symbol: "arrow.down", label: "Move layer down", action: #selector(moveDown))
+        iconButton(upButton, symbol: "arrow.up", label: "Move layer up", action: #selector(moveLayerUp))
+        iconButton(downButton, symbol: "arrow.down", label: "Move layer down", action: #selector(moveLayerDown))
         let layerButtons = NSStackView(views: [addButton, deleteButton, upButton, downButton])
         layerButtons.orientation = .horizontal
         layerButtons.spacing = Tokens.Space.s2
@@ -394,8 +394,8 @@ final class InspectorView: NSView, NSTextFieldDelegate {
 
     @objc private func addLayer() { document.addLayer() }
     @objc private func deleteLayer() { document.deleteActiveLayer() }
-    @objc private func moveUp() { document.moveActiveLayer(up: true) }
-    @objc private func moveDown() { document.moveActiveLayer(up: false) }
+    @objc private func moveLayerUp() { document.moveActiveLayer(up: true) }
+    @objc private func moveLayerDown() { document.moveActiveLayer(up: false) }
 
     @objc private func layerOpacityChanged() {
         document.setLayerOpacity(document.activeIndex, (layerOpacitySlider.doubleValue * 100).rounded() / 100)
