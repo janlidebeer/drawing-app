@@ -158,4 +158,24 @@ final class StrokeEngineTests: XCTestCase {
         e.cancel()
         XCTAssertEqual(layer.snapshot(), before)
     }
+
+    /// A thin brush at light pressure used to break a diagonal line into faint dots (the export showed a
+    /// dotted trail). refmodel: the weakest point along the line is 125 of 255 with the fix, 12 without.
+    func testThinDiagonalLineStaysContinuous() {
+        let layer = TileStore(width: 300, height: 300)
+        let settings = BrushSettings(size: 3, hardness: 0.85, spacing: 0.1, minScale: 0.2, smoothing: 0.2)
+        let e = StrokeEngine(layer: layer, settings: settings, color: PaintColor(r: 28, g: 28, b: 28))
+        e.begin(x: 10, y: 10, pressure: 0)
+        for i in 1...100 { e.append(x: 10 + Double(i) * 2.5, y: 10 + Double(i) * 1.75, pressure: 0) }
+        e.end(history: nil)
+        var weakest = 255
+        for i in 10..<90 {
+            let cx = Int(10 + Double(i) * 2.5)
+            let cy = Int(10 + Double(i) * 1.75)
+            var best = 0
+            for dy in -1...1 { for dx in -1...1 { best = max(best, Int(layer.pixel(x: cx + dx, y: cy + dy).a)) } }
+            weakest = min(weakest, best)
+        }
+        XCTAssertGreaterThanOrEqual(weakest, 100)
+    }
 }

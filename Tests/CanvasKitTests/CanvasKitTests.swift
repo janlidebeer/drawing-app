@@ -102,6 +102,62 @@ final class CompositingTests: XCTestCase {
     }
 }
 
+final class LayerCompositingTests: XCTestCase {
+    private let white: (UInt8, UInt8, UInt8, UInt8) = (255, 255, 255, 255)
+
+    private func px(_ flat: [UInt8], _ i: Int = 0) -> [UInt8] { Array(flat[i..<i + 4]) }
+
+    func testTopLayerCoversBottomLayerWhenOpaque() {
+        let bottom = TileStore(width: 4, height: 4)
+        let top = TileStore(width: 4, height: 4)
+        bottom.setPixel(x: 1, y: 1, r: 255, g: 0, b: 0, a: 255)
+        top.setPixel(x: 1, y: 1, r: 0, g: 0, b: 255, a: 255)
+        let flat = Compositing.flattenAll(layers: [CompositeLayer(store: bottom), CompositeLayer(store: top)], background: white)
+        XCTAssertEqual(px(flat, (1 * 4 + 1) * 4), [0, 0, 255, 255])
+    }
+
+    func testHalfTransparentTopLayerBlendsWithBottom() {
+        let bottom = TileStore(width: 4, height: 4)
+        let top = TileStore(width: 4, height: 4)
+        bottom.setPixel(x: 1, y: 1, r: 255, g: 0, b: 0, a: 255)
+        top.setPixel(x: 1, y: 1, r: 0, g: 0, b: 128, a: 128)
+        let flat = Compositing.flattenAll(layers: [CompositeLayer(store: bottom), CompositeLayer(store: top)], background: white)
+        XCTAssertEqual(px(flat, (1 * 4 + 1) * 4), [127, 0, 128, 255])
+    }
+
+    func testLayerOpacityScalesThePixel() {
+        let s = TileStore(width: 4, height: 4)
+        s.setPixel(x: 1, y: 1, r: 255, g: 0, b: 0, a: 255)
+        let flat = Compositing.flattenAll(layers: [CompositeLayer(store: s, opacity: 0.5)], background: white)
+        XCTAssertEqual(px(flat, (1 * 4 + 1) * 4), [255, 127, 127, 255])
+    }
+
+    func testZeroOpacityLayerIsInvisible() {
+        let s = TileStore(width: 4, height: 4)
+        s.setPixel(x: 1, y: 1, r: 255, g: 0, b: 0, a: 255)
+        let flat = Compositing.flattenAll(layers: [CompositeLayer(store: s, opacity: 0)], background: white)
+        XCTAssertEqual(px(flat, (1 * 4 + 1) * 4), [255, 255, 255, 255])
+    }
+
+    func testThumbnailHasTheRightSizeAndColours() {
+        let s = TileStore(width: 8, height: 4)
+        for y in 0..<4 { for x in 0..<4 { s.setPixel(x: x, y: y, r: 255, g: 0, b: 0, a: 255) } }
+        let t = Compositing.thumbnail(layers: [CompositeLayer(store: s)], background: white, maxDimension: 4)
+        XCTAssertEqual(t.width, 4)
+        XCTAssertEqual(t.height, 2)
+        XCTAssertEqual(t.bytes.count, 4 * 2 * 4)
+        XCTAssertEqual(px(t.bytes, 0), [255, 0, 0, 255])
+        XCTAssertEqual(px(t.bytes, (1 * 4 + 3) * 4), [255, 255, 255, 255])
+    }
+
+    func testThumbnailOfASmallCanvasIsNotEnlarged() {
+        let s = TileStore(width: 8, height: 4)
+        let t = Compositing.thumbnail(layers: [CompositeLayer(store: s)], background: nil, maxDimension: 256)
+        XCTAssertEqual(t.width, 8)
+        XCTAssertEqual(t.height, 4)
+    }
+}
+
 final class UndoHistoryTests: XCTestCase {
     func testUndoRestoresAndRedoReapplies() {
         let s = TileStore(width: 600, height: 300)

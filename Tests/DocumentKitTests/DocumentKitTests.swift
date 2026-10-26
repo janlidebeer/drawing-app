@@ -145,6 +145,24 @@ final class DocumentPackageTests: XCTestCase {
         }
     }
 
+    func testDeletedLayerFolderIsRemovedOnTheNextSave() throws {
+        var (m, stores) = makeDoc()
+        let first = m.layers[0].id
+        let second = UUID().uuidString.lowercased()
+        m.layers.append(Manifest.LayerInfo(id: second, name: "Layer 2"))
+        let extra = TileStore(width: 600, height: 300)
+        extra.setPixel(x: 5, y: 5, r: 9, g: 9, b: 9, a: 255)
+        stores[second] = extra
+        m = try DocumentPackage.write(manifest: m, layers: stores, dirty: [first: [], second: [TileKey(0, 0)]], to: dir)
+        let secondDir = dir.appendingPathComponent("layers/\(second)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondDir.path))
+
+        m.layers.removeAll { $0.id == second }
+        m = try DocumentPackage.write(manifest: m, layers: stores, dirty: [:], to: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secondDir.path))
+        XCTAssertEqual(try DocumentPackage.read(from: dir).manifest.layers.count, 1)
+    }
+
     func testFolderWithoutManifestIsRejected() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         XCTAssertThrowsError(try DocumentPackage.read(from: dir)) { error in
@@ -165,6 +183,21 @@ final class PNGExporterTests: XCTestCase {
         let img = CGImageSourceCreateImageAtIndex(src, 0, nil)!
         XCTAssertEqual(img.width, 40)
         XCTAssertEqual(img.height, 20)
+    }
+
+    func testThumbnailFileIsWrittenInsideThePackage() throws {
+        let s = TileStore(width: 600, height: 300)
+        s.setPixel(x: 5, y: 5, r: 255, g: 0, b: 0, a: 255)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try DocumentPackage.writeThumbnail(layers: [CompositeLayer(store: s)], background: (255, 255, 255, 255),
+                                           to: dir, maxDimension: 100)
+        let data = try Data(contentsOf: dir.appendingPathComponent(DocumentPackage.thumbnailName))
+        let src = CGImageSourceCreateWithData(data as CFData, nil)!
+        let img = CGImageSourceCreateImageAtIndex(src, 0, nil)!
+        XCTAssertEqual(img.width, 100)
+        XCTAssertEqual(img.height, 50)
     }
 }
 #endif
