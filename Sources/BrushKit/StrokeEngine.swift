@@ -95,7 +95,13 @@ public final class StrokeEngine {
         return c * c * (3 - 2 * c)
     }
 
-    private func stamp(_ s: Stamp) {
+    /// A stamp smaller than this breaks a diagonal line into faint dots. Thin brushes are drawn at this
+    /// radius and faded by the size ratio instead. Mirrors `HAIRLINE_FLOOR` in tools/refmodel.py.
+    static let hairlineFloor = 1.25
+
+    private func stamp(_ original: Stamp) {
+        let strength = min(1.0, original.radius / Self.hairlineFloor)
+        let s = Stamp(x: original.x, y: original.y, radius: max(original.radius, Self.hairlineFloor))
         let box = IntRect(x0: Int((s.x - s.radius - 1).rounded(.down)),
                           y0: Int((s.y - s.radius - 1).rounded(.down)),
                           x1: Int((s.x + s.radius + 1).rounded(.up)) + 1,
@@ -125,7 +131,7 @@ public final class StrokeEngine {
                             let dx = Double(x) + 0.5 - s.x
                             let dy = Double(y) + 0.5 - s.y
                             let d = (dx * dx + dy * dy).squareRoot()
-                            let a = smoothstep((s.radius - d) / feather)
+                            let a = smoothstep((s.radius - d) / feather) * strength
                             if a <= 0 { continue }
 
                             let li = (y % ts) * ts + (x % ts)

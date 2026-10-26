@@ -45,7 +45,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     func upload(_ rect: IntRect) {
         let r = rect.intersection(IntRect(x0: 0, y0: 0, x1: document.canvasWidth, y1: document.canvasHeight))
         if r.isEmpty { return }
-        let bytes = Compositing.flatten(layer: document.layer, background: document.background, rect: r)
+        let bytes = Compositing.flatten(layers: document.compositeLayers, background: document.background, rect: r)
         texture.replace(region: MTLRegionMake2D(r.x0, r.y0, r.width, r.height), mipmapLevel: 0,
                         withBytes: bytes, bytesPerRow: r.width * 4)
     }

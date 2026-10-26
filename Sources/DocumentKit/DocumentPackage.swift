@@ -86,7 +86,27 @@ public enum DocumentPackage {
                 try? fm.removeItem(at: dir.appendingPathComponent(file))
             }
         }
+
+        // Layers that were deleted since the last save: their folders are no longer referenced.
+        let layersRoot = url.appendingPathComponent("layers", isDirectory: true)
+        let known = Set(next.layers.map { $0.id })
+        for name in (try? fm.contentsOfDirectory(atPath: layersRoot.path)) ?? [] where !known.contains(name) {
+            try? fm.removeItem(at: layersRoot.appendingPathComponent(name, isDirectory: true))
+        }
         return next
+    }
+
+    public static let thumbnailName = "thumbnail.png"
+
+    /// A small PNG of the artwork, saved inside the package for the Gallery. It is not part of the commit
+    /// protocol: if it is missing or old, the Gallery just shows a placeholder or an older picture.
+    public static func writeThumbnail(layers: [CompositeLayer],
+                                      background: (UInt8, UInt8, UInt8, UInt8)?,
+                                      to url: URL, maxDimension: Int = 256) throws {
+        let t = Compositing.thumbnail(layers: layers, background: background, maxDimension: maxDimension)
+        if t.width == 0 { return }
+        let data = try PNGExporter.pngData(rgba: t.bytes, width: t.width, height: t.height)
+        try data.write(to: url.appendingPathComponent(thumbnailName), options: .atomic)
     }
 
     public static func read(from url: URL) throws -> (manifest: Manifest, layers: [String: TileStore]) {
