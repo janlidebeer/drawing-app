@@ -56,26 +56,60 @@ public enum Compositing {
         return acc
     }
 
+    /// One pixel from the tiles that cover it, bottom layer first. `j` is the byte offset inside the tile.
+    @inline(__always)
+    private static func blend(at j: Int, tiles: [[UInt8]?], opacity: [Int], background: Pixel) -> Pixel {
+        var acc = background
+        for i in 0..<tiles.count {
+            guard let t = tiles[i] else { continue }
+            let o = opacity[i]
+            var src: Pixel = (t[j], t[j + 1], t[j + 2], t[j + 3])
+            if src.3 == 0 { continue }
+            if o < 255 {
+                src = (scaled(src.0, o), scaled(src.1, o), scaled(src.2, o), scaled(src.3, o))
+                if src.3 == 0 { continue }
+            }
+            acc = src.3 == 255 ? src : over(src: src, dst: acc)
+        }
+        return acc
+    }
+
     /// The layers over a background, for `rect` only, as `rect.width * rect.height * 4` bytes of
     /// premultiplied RGBA, rows top to bottom. `background` is premultiplied RGBA, or nil for transparent.
     /// This is what the screen texture and the PNG export both use, so what you see is what you export.
     /// All layers must be the same size.
+    ///
+    /// Works one tile at a time: each layer's tile is looked up once per tile, not once per pixel, which is
+    /// what keeps drawing responsive with several layers and a large brush.
     public static func flatten(layers: [CompositeLayer], background: Pixel?, rect: IntRect) -> [UInt8] {
         guard let first = layers.first else { return [] }
         let r = rect.intersection(IntRect(x0: 0, y0: 0, x1: first.store.width, y1: first.store.height))
         if r.isEmpty { return [] }
         let bg = background ?? (0, 0, 0, 0)
         let opacity = opacity255(layers)
+        let s = TileStore.tileSize
+        let stride = r.width * 4
         var out = [UInt8](repeating: 0, count: r.width * r.height * 4)
-        for y in r.y0..<r.y1 {
-            var o = (y - r.y0) * r.width * 4
-            for x in r.x0..<r.x1 {
-                let p = composite(x: x, y: y, layers: layers, opacity: opacity, background: bg)
-                out[o] = p.0
-                out[o + 1] = p.1
-                out[o + 2] = p.2
-                out[o + 3] = p.3
-                o += 4
+        for ty in (r.y0 / s)...((r.y1 - 1) / s) {
+            for tx in (r.x0 / s)...((r.x1 - 1) / s) {
+                let key = TileKey(tx, ty)
+                let tiles: [[UInt8]?] = layers.indices.map { opacity[$0] == 0 ? nil : layers[$0].store.tiles[key] }
+                let x0 = max(r.x0, tx * s), x1 = min(r.x1, (tx + 1) * s)
+                let y0 = max(r.y0, ty * s), y1 = min(r.y1, (ty + 1) * s)
+                let empty = tiles.allSatisfy { $0 == nil }
+                for y in y0..<y1 {
+                    var o = (y - r.y0) * stride + (x0 - r.x0) * 4
+                    let rowBase = (y - ty * s) * s
+                    for x in x0..<x1 {
+                        let p = empty ? bg : blend(at: (rowBase + (x - tx * s)) * 4, tiles: tiles,
+                                                   opacity: opacity, background: bg)
+                        out[o] = p.0
+                        out[o + 1] = p.1
+                        out[o + 2] = p.2
+                        out[o + 3] = p.3
+                        o += 4
+                    }
+                }
             }
         }
         return out

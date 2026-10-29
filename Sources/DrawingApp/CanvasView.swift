@@ -13,6 +13,8 @@ final class CanvasView: MTKView {
     private var pressureSimulator = PressureSimulator()
     private var strokeActive = false
     private var hasFitted = false
+    private let brushCursor = BrushCursorView()
+    private var lastPointer: Vec2?
 
     /// Called after something that should be saved changes (a stroke, undo, redo).
     var onEdited: (() -> Void)?
@@ -37,6 +39,7 @@ final class CanvasView: MTKView {
         }
         renderer = r
         delegate = r
+        addSubview(brushCursor)
     }
 
     required init(coder: NSCoder) {
@@ -76,7 +79,7 @@ final class CanvasView: MTKView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
 
@@ -87,6 +90,22 @@ final class CanvasView: MTKView {
     private func redraw() {
         renderer?.viewport = viewport
         draw()
+        updateBrushCursor()
+    }
+
+    /// The ring that shows the brush size under the pointer. It sits on top of the canvas and never takes clicks.
+    private func updateBrushCursor() {
+        guard let p = lastPointer else { brushCursor.isHidden = true; return }
+        brushCursor.isHidden = false
+        brushCursor.frame = bounds
+        brushCursor.update(centre: CGPoint(x: p.x, y: p.y),
+                           diameter: CGFloat(document.brushSize * viewport.zoom),
+                           erasing: document.tool == .erase)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        lastPointer = nil
+        updateBrushCursor()
     }
 
     // MARK: pen, mouse, trackpad
@@ -170,7 +189,7 @@ final class CanvasView: MTKView {
     }
 
     /// Called when the brush, tool or colour changed from outside the canvas (the side panel).
-    func brushDidChange() { reportView() }
+    func brushDidChange() { reportView(); updateBrushCursor() }
 
     // MARK: menu actions (reached through the responder chain)
 
@@ -231,6 +250,8 @@ final class CanvasView: MTKView {
     }
 
     private func reportPointer(_ p: Vec2, pressure: Double?) {
+        lastPointer = p
+        updateBrushCursor()
         let c = viewport.viewToCanvas(p)
         let zoomPercent = Int((viewport.zoom * 100).rounded())
         var text = "x \(Int(c.x.rounded()))  y \(Int(c.y.rounded()))   zoom \(zoomPercent)%   size \(Int(document.brushSize.rounded())) px"

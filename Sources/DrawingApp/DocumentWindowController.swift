@@ -109,19 +109,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         window?.isDocumentEdited = true
         autosaveTimer?.invalidate()
         autosaveTimer = Timer.scheduledTimer(withTimeInterval: Self.autosaveDelay, repeats: false) { [weak self] _ in
-            _ = self?.saveNow()
+            _ = self?.saveNow(thumbnail: false)
         }
     }
 
     /// Writes any unsaved changes. Returns false, after telling the user, if the save failed.
     @discardableResult
-    func saveNow() -> Bool {
+    func saveNow(thumbnail: Bool = true) -> Bool {
         autosaveTimer?.invalidate()
         autosaveTimer = nil
         guard drawing.isEdited else { return true }
         do {
             try drawing.save()
-            drawing.writeThumbnailIfStale()
+            if thumbnail { drawing.writeThumbnailIfStale() }
             window?.isDocumentEdited = false
             return true
         } catch {
