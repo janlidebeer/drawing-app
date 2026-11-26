@@ -5,7 +5,7 @@ defaults:
     shell: bash   # explicit shell turns on pipefail, so a failing build is not hidden by tee
 jobs:
   mac:
-    runs-on: macos-14   # Apple Silicon
+    runs-on: macos-15   # Apple Silicon (macos-14 label no longer supported)
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
