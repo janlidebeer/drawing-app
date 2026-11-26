@@ -50,6 +50,8 @@ final class DrawingDocument {
     /// 0.01...1
     var brushOpacity: Double = 1 { didSet { onBrushChanged?() } }
     var color = PaintColor(r: 28, g: 28, b: 28) { didSet { onBrushChanged?() } }
+    /// Off: every mark is exactly `brushSize` wide. On: pressure (or pointer speed with a mouse) changes the width.
+    var pressureSizing = false { didSet { onBrushChanged?() } }
 
     /// The brush, tool or colour changed (from a menu key or from the panel).
     var onBrushChanged: (() -> Void)?
@@ -115,7 +117,7 @@ final class DrawingDocument {
 
     func settings() -> BrushSettings {
         BrushSettings(kind: tool == .paint ? .paint : .erase, size: brushSize, hardness: 0.85, spacing: 0.1,
-                      opacity: brushOpacity, minScale: 0.2, smoothing: tool == .paint ? 0.2 : 0.1)
+                      opacity: brushOpacity, minScale: pressureSizing ? 0.2 : 1, smoothing: tool == .paint ? 0.2 : 0.1)
     }
 
     /// False when the active layer is hidden: strokes would draw something the person cannot see.

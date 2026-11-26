@@ -11,6 +11,8 @@ final class CanvasView: MTKView {
     private var renderer: MetalCanvasRenderer!
     private var viewport: Viewport
     private var pressureSimulator = PressureSimulator()
+    /// Pressure of the stroke being drawn, so the ring can shrink with the mark. Nil when not drawing.
+    private var ringPressure: Double?
     private var strokeActive = false
     private var hasFitted = false
     private let brushCursor = BrushCursorView()
@@ -99,8 +101,14 @@ final class CanvasView: MTKView {
         brushCursor.isHidden = false
         brushCursor.frame = bounds
         brushCursor.update(centre: CGPoint(x: p.x, y: p.y),
-                           diameter: CGFloat(document.brushSize * viewport.zoom),
+                           diameter: CGFloat(ringDiameter() * viewport.zoom),
                            erasing: document.tool == .erase)
+    }
+
+    /// Canvas-pixel width of the mark the brush would leave right now.
+    private func ringDiameter() -> Double {
+        guard document.pressureSizing, let pr = ringPressure else { return document.brushSize }
+        return document.settings().radius(pressure: pr) * 2
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -126,7 +134,9 @@ final class CanvasView: MTKView {
         let p = point(of: event)
         let c = viewport.viewToCanvas(p)
         strokeActive = true
-        if let dirty = document.beginStroke(x: c.x, y: c.y, pressure: pressure(of: event, at: p)) {
+        let p0 = pressure(of: event, at: p)
+        ringPressure = p0
+        if let dirty = document.beginStroke(x: c.x, y: c.y, pressure: p0) {
             renderer.upload(dirty)
         }
         redraw()
@@ -138,6 +148,7 @@ final class CanvasView: MTKView {
         let p = point(of: event)
         let c = viewport.viewToCanvas(p)
         let pr = pressure(of: event, at: p)
+        ringPressure = pr
         if let dirty = document.continueStroke(x: c.x, y: c.y, pressure: pr) {
             renderer.upload(dirty)
         }
@@ -148,6 +159,8 @@ final class CanvasView: MTKView {
     override func mouseUp(with event: NSEvent) {
         guard strokeActive else { return }
         strokeActive = false
+        ringPressure = nil
+        updateBrushCursor()
         if document.endStroke() { onEdited?() }
     }
 

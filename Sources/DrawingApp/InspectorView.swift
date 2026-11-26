@@ -99,6 +99,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
     private let sizeValue = NSTextField(labelWithString: "")
     private let opacitySlider = NSSlider(value: 1, minValue: 0.01, maxValue: 1, target: nil, action: nil)
     private let opacityValue = NSTextField(labelWithString: "")
+    private let pressureCheck = NSButton(checkboxWithTitle: "Pressure changes size", target: nil, action: nil)
 
     private let sbView = SaturationBrightnessView()
     private let hueBar = HueBarView()
@@ -188,6 +189,8 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         sizeSlider.action = #selector(sizeChanged)
         opacitySlider.target = self
         opacitySlider.action = #selector(opacityChanged)
+        pressureCheck.target = self
+        pressureCheck.action = #selector(pressureToggled)
         layerOpacitySlider.target = self
         layerOpacitySlider.action = #selector(layerOpacityChanged)
 
@@ -249,6 +252,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         let brushRows = [
             sliderRow(title: "Size", slider: sizeSlider, value: sizeValue),
             sliderRow(title: "Opacity", slider: opacitySlider, value: opacityValue),
+            pressureCheck,
         ]
 
         var views: [NSView] = [header("Brush")]
@@ -316,6 +320,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         sizeSlider.doubleValue = sliderPosition(forSize: min(Self.maxSize, document.brushSize))
         sizeValue.stringValue = "\(Int(document.brushSize.rounded())) px"
         opacitySlider.doubleValue = document.brushOpacity
+        pressureCheck.state = document.pressureSizing ? .on : .off
         opacityValue.stringValue = "\(Int((document.brushOpacity * 100).rounded()))%"
         let current = HSB(document.color)
         // Keep the hue the person chose when the colour is grey or black, where hue is undefined.
@@ -334,6 +339,10 @@ final class InspectorView: NSView, NSTextFieldDelegate {
 
     @objc private func sizeChanged() {
         document.brushSize = size(forSliderPosition: sizeSlider.doubleValue).rounded()
+    }
+
+    @objc private func pressureToggled() {
+        document.pressureSizing = pressureCheck.state == .on
     }
 
     @objc private func opacityChanged() {
