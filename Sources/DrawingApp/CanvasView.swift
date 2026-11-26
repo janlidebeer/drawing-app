@@ -14,6 +14,8 @@ final class CanvasView: MTKView {
     /// Pressure of the stroke being drawn, so the ring can shrink with the mark. Nil when not drawing.
     private var ringPressure: Double?
     private var strokeActive = false
+    /// True while the eyedropper is held down and following the pointer.
+    private var sampling = false
     private var hasFitted = false
     private let brushCursor = BrushCursorView()
     private var lastPointer: Vec2?
@@ -97,7 +99,7 @@ final class CanvasView: MTKView {
 
     /// The ring that shows the brush size under the pointer. It sits on top of the canvas and never takes clicks.
     private func updateBrushCursor() {
-        guard let p = lastPointer else { brushCursor.isHidden = true; return }
+        guard let p = lastPointer, document.tool.isStroke else { brushCursor.isHidden = true; return }
         brushCursor.isHidden = false
         brushCursor.frame = bounds
         brushCursor.update(centre: CGPoint(x: p.x, y: p.y),
@@ -128,11 +130,39 @@ final class CanvasView: MTKView {
         return pressureSimulator.pressure(x: p.x, y: p.y, time: event.timestamp)
     }
 
+    /// Holding Option turns any tool into the eyedropper for one click (the "modify" key, recon src 3 5).
+    private func effectiveTool(for event: NSEvent) -> Tool {
+        event.modifierFlags.contains(.option) ? .eyedropper : document.tool
+    }
+
+    private func pickColor(at c: Vec2) {
+        document.pickColor(x: Int(c.x.rounded(.down)), y: Int(c.y.rounded(.down)))
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         pressureSimulator.reset()
         let p = point(of: event)
         let c = viewport.viewToCanvas(p)
+        switch effectiveTool(for: event) {
+        case .eyedropper:
+            sampling = true
+            pickColor(at: c)
+            reportPointer(p, pressure: nil)
+            return
+        case .fill:
+            if let dirty = document.fill(x: Int(c.x.rounded(.down)), y: Int(c.y.rounded(.down))) {
+                renderer.upload(dirty)
+                redraw()
+                onEdited?()
+            } else if !document.canPaint {
+                NSSound.beep()
+            }
+            reportPointer(p, pressure: nil)
+            return
+        default:
+            break
+        }
         strokeActive = true
         let p0 = pressure(of: event, at: p)
         ringPressure = p0
@@ -144,6 +174,12 @@ final class CanvasView: MTKView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if sampling {
+            let p = point(of: event)
+            pickColor(at: viewport.viewToCanvas(p))
+            reportPointer(p, pressure: nil)
+            return
+        }
         guard strokeActive else { return }
         let p = point(of: event)
         let c = viewport.viewToCanvas(p)
@@ -157,6 +193,7 @@ final class CanvasView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if sampling { sampling = false; return }
         guard strokeActive else { return }
         strokeActive = false
         ringPressure = nil
@@ -243,6 +280,10 @@ final class CanvasView: MTKView {
 
     @objc func selectPaint(_ sender: Any?) { document.tool = .paint; reportView() }
     @objc func selectErase(_ sender: Any?) { document.tool = .erase; reportView() }
+    @objc func selectSmudge(_ sender: Any?) { document.tool = .smudge; reportView() }
+    @objc func selectEyedropper(_ sender: Any?) { document.tool = .eyedropper; reportView() }
+    @objc func selectFill(_ sender: Any?) { document.tool = .fill; reportView() }
+    @objc func swapColors(_ sender: Any?) { document.swapColors() }
 
     /// [ and ] change the size by 5 percent, as in the shortcut list (recon, src 5).
     @objc func brushSmaller(_ sender: Any?) { document.brushSize = max(1, document.brushSize * 0.95); reportView() }
@@ -258,7 +299,7 @@ final class CanvasView: MTKView {
 
     private func reportView() {
         let zoomPercent = Int((viewport.zoom * 100).rounded())
-        let tool = document.tool == .paint ? "Paint" : "Erase"
+        let tool = document.tool.label
         onStatus?("\(tool)   size \(Int(document.brushSize.rounded())) px   zoom \(zoomPercent)%")
     }
 
@@ -280,6 +321,9 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(redo(_:)): return document.canRedo && !strokeActive
         case #selector(selectPaint(_:)): item.state = document.tool == .paint ? .on : .off; return true
         case #selector(selectErase(_:)): item.state = document.tool == .erase ? .on : .off; return true
+        case #selector(selectSmudge(_:)): item.state = document.tool == .smudge ? .on : .off; return true
+        case #selector(selectEyedropper(_:)): item.state = document.tool == .eyedropper ? .on : .off; return true
+        case #selector(selectFill(_:)): item.state = document.tool == .fill ? .on : .off; return true
         case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive
         case #selector(newLayer(_:)): return !strokeActive
         default: return true

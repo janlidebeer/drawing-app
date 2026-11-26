@@ -4,6 +4,7 @@ import InputKit
 public enum BrushKind: Equatable {
     case paint
     case erase
+    case smudge
 }
 
 /// What the slice's single round brush can be told. Brush Studio (milestone 3) grows this.

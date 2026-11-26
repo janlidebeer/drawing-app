@@ -99,6 +99,11 @@ final class InspectorView: NSView, NSTextFieldDelegate {
     private let sizeValue = NSTextField(labelWithString: "")
     private let opacitySlider = NSSlider(value: 1, minValue: 0.01, maxValue: 1, target: nil, action: nil)
     private let opacityValue = NSTextField(labelWithString: "")
+    private var toolButtons: [NSButton] = []
+    private static let toolList: [(tool: Tool, symbol: String)] = [
+        (.paint, "paintbrush.pointed"), (.erase, "eraser"), (.smudge, "hand.point.up.left"),
+        (.eyedropper, "eyedropper"), (.fill, "drop"),
+    ]
     private let pressureCheck = NSButton(checkboxWithTitle: "Pressure changes size", target: nil, action: nil)
 
     private let sbView = SaturationBrightnessView()
@@ -255,7 +260,18 @@ final class InspectorView: NSView, NSTextFieldDelegate {
             pressureCheck,
         ]
 
-        var views: [NSView] = [header("Brush")]
+        toolButtons = Self.toolList.enumerated().map { i, entry -> NSButton in
+            let b = NSButton()
+            iconButton(b, symbol: entry.symbol, label: entry.tool.label, action: #selector(toolPressed(_:)))
+            b.setButtonType(.pushOnPushOff)
+            b.tag = i
+            return b
+        }
+        let toolRow = NSStackView(views: toolButtons)
+        toolRow.orientation = .horizontal
+        toolRow.spacing = Tokens.Space.s2
+
+        var views: [NSView] = [header("Tool"), toolRow, header("Brush")]
         views += brushRows
         views += [header("Colour"), sbView, hueBar, hexRow, recentRow,
                   header("Layers"), layerButtons, layerList, layerOpacityRow]
@@ -264,6 +280,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Tokens.Space.s3
+        stack.setCustomSpacing(Tokens.Space.s5, after: toolRow)
         stack.setCustomSpacing(Tokens.Space.s5, after: brushRows[1])
         stack.setCustomSpacing(Tokens.Space.s5, after: recentRow)
         stack.edgeInsets = NSEdgeInsets(top: Tokens.Space.s5, left: Tokens.Space.s4,
@@ -317,6 +334,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
 
     /// Bring the controls in line with the document (after a [ ] key, a tool change or a colour change).
     func refreshBrush() {
+        for (i, b) in toolButtons.enumerated() { b.state = Self.toolList[i].tool == document.tool ? .on : .off }
         sizeSlider.doubleValue = sliderPosition(forSize: min(Self.maxSize, document.brushSize))
         sizeValue.stringValue = "\(Int(document.brushSize.rounded())) px"
         opacitySlider.doubleValue = document.brushOpacity
@@ -399,6 +417,12 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         deleteButton.isEnabled = document.canDeleteLayer
         upButton.isEnabled = document.canMoveActiveLayerUp
         downButton.isEnabled = document.canMoveActiveLayerDown
+    }
+
+    @objc private func toolPressed(_ sender: NSButton) {
+        guard sender.tag >= 0, sender.tag < Self.toolList.count else { return }
+        document.tool = Self.toolList[sender.tag].tool
+        refreshBrush()
     }
 
     @objc private func addLayer() { document.addLayer() }

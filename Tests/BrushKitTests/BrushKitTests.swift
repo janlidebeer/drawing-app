@@ -179,3 +179,76 @@ final class StrokeEngineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(weakest, 100)
     }
 }
+
+
+final class SmudgeEngineTests: XCTestCase {
+    private func redLeftHalf() -> TileStore {
+        let s = TileStore(width: 200, height: 100)
+        for y in 0..<100 { for x in 0..<100 { s.setPixel(x: x, y: y, r: 255, g: 0, b: 0, a: 255) } }
+        return s
+    }
+
+    private func settings() -> BrushSettings {
+        BrushSettings(kind: .smudge, size: 30, hardness: 0.5, spacing: 0.1, opacity: 1, minScale: 1, smoothing: 0)
+    }
+
+    func testDraggingAcrossAnEdgeDragsColourOut() {
+        let s = redLeftHalf()
+        let e = SmudgeEngine(layer: s, settings: settings())
+        e.begin(x: 80, y: 50, pressure: 1)
+        var steps = 0
+        for x in stride(from: 85.0, through: 140.0, by: 5.0) {
+            if e.append(x: x, y: 50, pressure: 1) != nil { steps += 1 }
+        }
+        XCTAssertGreaterThan(steps, 0)
+        let smeared = s.pixel(x: 115, y: 50)
+        XCTAssertGreaterThan(smeared.a, 30)
+        XCTAssertGreaterThan(smeared.r, 30)
+        XCTAssertEqual(s.pixel(x: 190, y: 50).a, 0)
+        XCTAssertEqual(s.pixel(x: 10, y: 90).a, 255)
+    }
+
+    func testSmudgeKeepsPremultipliedColourValid() {
+        let s = redLeftHalf()
+        let e = SmudgeEngine(layer: s, settings: settings())
+        e.begin(x: 80, y: 50, pressure: 1)
+        for x in stride(from: 85.0, through: 160.0, by: 5.0) { e.append(x: x, y: 50, pressure: 1) }
+        for x in 90..<170 {
+            let p = s.pixel(x: x, y: 50)
+            XCTAssertLessThanOrEqual(Int(p.r), Int(p.a) + 1, "red above alpha at x \(x)")
+        }
+    }
+
+    func testUndoRestoresTheLayer() {
+        let s = redLeftHalf()
+        let before = s.snapshot()
+        let e = SmudgeEngine(layer: s, settings: settings())
+        let history = UndoHistory()
+        e.begin(x: 80, y: 50, pressure: 1)
+        for x in stride(from: 85.0, through: 140.0, by: 5.0) { e.append(x: x, y: 50, pressure: 1) }
+        let touched = e.end(history: history)
+        XCTAssertFalse(touched.isEmpty)
+        XCTAssertNotEqual(s.snapshot(), before)
+        history.undo(on: s)
+        XCTAssertEqual(s.snapshot(), before)
+    }
+
+    func testSmudgingNothingLeavesTheLayerEmpty() {
+        let s = TileStore(width: 200, height: 100)
+        let e = SmudgeEngine(layer: s, settings: settings())
+        e.begin(x: 20, y: 50, pressure: 1)
+        for x in stride(from: 25.0, through: 100.0, by: 5.0) { e.append(x: x, y: 50, pressure: 1) }
+        e.end(history: nil)
+        XCTAssertTrue(s.tiles.isEmpty)
+    }
+
+    func testCancelPutsPixelsBack() {
+        let s = redLeftHalf()
+        let before = s.snapshot()
+        let e = SmudgeEngine(layer: s, settings: settings())
+        e.begin(x: 80, y: 50, pressure: 1)
+        for x in stride(from: 85.0, through: 140.0, by: 5.0) { e.append(x: x, y: 50, pressure: 1) }
+        e.cancel()
+        XCTAssertEqual(s.snapshot(), before)
+    }
+}

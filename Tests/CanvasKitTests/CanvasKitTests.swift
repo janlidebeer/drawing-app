@@ -255,3 +255,78 @@ final class ViewportTests: XCTestCase {
         XCTAssertEqual(vp.zoom, 0.02, accuracy: 1e-12)
     }
 }
+
+
+final class FloodFillTests: XCTestCase {
+    private let red: (r: UInt8, g: UInt8, b: UInt8) = (255, 0, 0)
+
+    func testEmptyLayerFillsEverywhere() {
+        let s = TileStore(width: 300, height: 200)
+        let r = FloodFill.fill(layer: s, x: 10, y: 10, color: red, tolerance: 0)
+        XCTAssertNotNil(r)
+        XCTAssertEqual(r?.pixelCount, 300 * 200)
+        XCTAssertEqual(r?.before.count, 2)
+        let p = s.pixel(x: 299, y: 199)
+        XCTAssertEqual([p.r, p.g, p.b, p.a], [255, 0, 0, 255])
+    }
+
+    func testFillStopsAtAWall() {
+        let s = TileStore(width: 300, height: 200)
+        for y in 0..<200 { s.setPixel(x: 100, y: y, r: 0, g: 0, b: 0, a: 255) }
+        let r = FloodFill.fill(layer: s, x: 10, y: 10, color: red, tolerance: 0)
+        XCTAssertEqual(r?.pixelCount, 100 * 200)
+        XCTAssertEqual(s.pixel(x: 99, y: 5).r, 255)
+        XCTAssertEqual(s.pixel(x: 100, y: 5).r, 0)
+        XCTAssertEqual(s.pixel(x: 101, y: 5).a, 0)
+    }
+
+    func testFillFollowsACorridorAroundACorner() {
+        // A wall with a gap at the bottom: the fill goes round it.
+        let s = TileStore(width: 120, height: 80)
+        for y in 0..<70 { s.setPixel(x: 60, y: y, r: 0, g: 0, b: 0, a: 255) }
+        let r = FloodFill.fill(layer: s, x: 5, y: 5, color: red, tolerance: 0)
+        XCTAssertEqual(r?.pixelCount, 120 * 80 - 70)
+        XCTAssertEqual(s.pixel(x: 119, y: 0).a, 255)
+    }
+
+    func testToleranceCrossesASoftEdgeOnlyWhenLargeEnough() {
+        func build() -> TileStore {
+            let s = TileStore(width: 100, height: 10)
+            for y in 0..<10 { s.setPixel(x: 50, y: y, r: 0, g: 0, b: 0, a: 20) }
+            return s
+        }
+        let tight = build()
+        let a = FloodFill.fill(layer: tight, x: 5, y: 5, color: red, tolerance: 5)
+        XCTAssertEqual(a?.pixelCount, 50 * 10)
+        let loose = build()
+        let b = FloodFill.fill(layer: loose, x: 5, y: 5, color: red, tolerance: 30)
+        XCTAssertEqual(b?.pixelCount, 100 * 10)
+    }
+
+    func testFillingWithTheSameColourChangesNothing() {
+        let s = TileStore(width: 64, height: 64)
+        XCTAssertNotNil(FloodFill.fill(layer: s, x: 1, y: 1, color: red, tolerance: 0))
+        XCTAssertNil(FloodFill.fill(layer: s, x: 1, y: 1, color: red, tolerance: 0))
+    }
+
+    func testOutsideTheCanvasDoesNothing() {
+        let s = TileStore(width: 64, height: 64)
+        XCTAssertNil(FloodFill.fill(layer: s, x: -1, y: 5, color: red, tolerance: 0))
+        XCTAssertNil(FloodFill.fill(layer: s, x: 5, y: 64, color: red, tolerance: 0))
+        XCTAssertTrue(s.tiles.isEmpty)
+    }
+
+    func testUndoPutsTheLayerBack() {
+        let s = TileStore(width: 300, height: 200)
+        s.setPixel(x: 7, y: 7, r: 9, g: 9, b: 9, a: 255)
+        let before = s.snapshot()
+        let history = UndoHistory()
+        let r = FloodFill.fill(layer: s, x: 100, y: 100, color: red, tolerance: 0)!
+        history.record(before: r.before)
+        XCTAssertNotEqual(s.snapshot(), before)
+        history.undo(on: s)
+        XCTAssertEqual(s.snapshot(), before)
+        history.redo(on: s)
+        XCTAssertEqual(s.pixel(x: 100, y: 100).r, 255)
+    }
+}
