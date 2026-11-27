@@ -108,6 +108,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
     private static let toolList: [(tool: Tool, symbol: String)] = [
         (.paint, "paintbrush.pointed"), (.erase, "eraser"), (.smudge, "hand.point.up.left"),
         (.eyedropper, "eyedropper"), (.fill, "drop"),
+        (.selectRect, "rectangle.dashed"), (.selectEllipse, "circle.dashed"),
     ]
     private let pressureCheck = NSButton(checkboxWithTitle: "Pressure changes size", target: nil, action: nil)
 
@@ -313,11 +314,14 @@ final class InspectorView: NSView, NSTextFieldDelegate {
             b.tag = i
             return b
         }
-        let toolRow = NSStackView(views: toolButtons)
+        let toolRow = NSStackView(views: Array(toolButtons[0..<5]))
         toolRow.orientation = .horizontal
         toolRow.spacing = Tokens.Space.s2
+        let selectRow = NSStackView(views: Array(toolButtons[5...]))
+        selectRow.orientation = .horizontal
+        selectRow.spacing = Tokens.Space.s2
 
-        var views: [NSView] = [header("Tool"), toolRow, header("Brush")]
+        var views: [NSView] = [header("Tool"), toolRow, selectRow, header("Brush")]
         views += brushRows
         views += [header("Colour"), sbView, hueBar, hexRow, recentRow,
                   header("Layers"), layerButtons, layerActions, layerList, layerOpacityRow, blendRow, lockRow]
@@ -326,7 +330,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Tokens.Space.s3
-        stack.setCustomSpacing(Tokens.Space.s5, after: toolRow)
+        stack.setCustomSpacing(Tokens.Space.s5, after: selectRow)
         stack.setCustomSpacing(Tokens.Space.s5, after: brushRows[1])
         stack.setCustomSpacing(Tokens.Space.s5, after: recentRow)
         stack.edgeInsets = NSEdgeInsets(top: Tokens.Space.s5, left: Tokens.Space.s4,

@@ -9,6 +9,8 @@ enum Tool {
     case smudge
     case eyedropper
     case fill
+    case selectRect
+    case selectEllipse
 
     var label: String {
         switch self {
@@ -17,11 +19,16 @@ enum Tool {
         case .smudge: return "Smudge"
         case .eyedropper: return "Eyedropper"
         case .fill: return "Fill"
+        case .selectRect: return "Rectangle Select"
+        case .selectEllipse: return "Ellipse Select"
         }
     }
 
     /// Tools that draw a stroke by dragging. Eyedropper and Fill act on a click.
     var isStroke: Bool { self == .paint || self == .erase || self == .smudge }
+
+    /// Tools that drag out a selection.
+    var isSelection: Bool { self == .selectRect || self == .selectEllipse }
 }
 
 struct CanvasPreset: Equatable {
@@ -75,6 +82,15 @@ final class DocumentLayer {
     }
 
     var blend: BlendMode { BlendMode(name: info.blendMode) }
+}
+
+/// A selection being dragged out. Nothing is selected until it is finished, so cancelling leaves the
+/// selection that was there before.
+struct SelectionDrag: Equatable {
+    var start: Vec2
+    var current: Vec2
+    var ellipse: Bool
+    var mode: SelectionCombine
 }
 
 /// The layer list as it was at one moment: which layers, in what order, which is active, how each looks.
@@ -133,6 +149,10 @@ final class DrawingDocument {
     /// A selection is a view of the canvas, not an edit: it is not saved and not part of undo.
     private(set) var selection: SelectionMask?
     var hasSelection: Bool { selection != nil }
+    /// Goes up every time the selection changes, so the outline is only rebuilt when it has to be.
+    private(set) var selectionVersion = 0
+    /// The selection being dragged out right now, shown as a preview outline.
+    private(set) var selectionDrag: SelectionDrag?
 
     private var engine: StrokeDrawing?
     private var engineLayer: DocumentLayer?
@@ -246,6 +266,7 @@ final class DrawingDocument {
         let next = (mask?.isEmpty ?? true) ? nil : mask
         if next == selection { return }
         selection = next
+        selectionVersion += 1
         onSelectionChanged?()
     }
 
@@ -268,6 +289,48 @@ final class DrawingDocument {
                             : SelectionMask.rectangle(width: w, height: h, rect: rect)
         let base = selection ?? SelectionMask.none(width: w, height: h)
         setSelection(base.combined(with: shape, mode: mode))
+    }
+
+    // MARK: dragging out a selection. Points are canvas pixels.
+
+    /// Start dragging a rectangle or ellipse (whichever the tool is). `mode` says how it joins the current selection.
+    func beginSelectionDrag(at p: Vec2, mode: SelectionCombine = .replace) {
+        guard tool.isSelection else { return }
+        selectionDrag = SelectionDrag(start: p, current: p, ellipse: tool == .selectEllipse, mode: mode)
+        onSelectionChanged?()
+    }
+
+    func updateSelectionDrag(to p: Vec2) {
+        guard var drag = selectionDrag else { return }
+        drag.current = p
+        selectionDrag = drag
+        onSelectionChanged?()
+    }
+
+    /// Finish the drag. A drag that barely moved is a click, which clears the selection (unless adding or
+    /// subtracting). A drag entirely off the canvas changes nothing. Returns true if the selection changed.
+    @discardableResult
+    func endSelectionDrag(clickRadius: Double = 2) -> Bool {
+        guard let drag = selectionDrag else { return false }
+        selectionDrag = nil
+        let version = selectionVersion
+        let moved = max(abs(drag.current.x - drag.start.x), abs(drag.current.y - drag.start.y))
+        if moved < clickRadius {
+            if drag.mode == .replace { setSelection(nil) }
+        } else {
+            let raw = SelectionGeometry.rawRect(from: drag.start, to: drag.current)
+            // Shapes clip themselves to the canvas. A drag entirely off the canvas changes nothing.
+            if !raw.intersection(fullRect).isEmpty { select(rect: raw, ellipse: drag.ellipse, mode: drag.mode) }
+        }
+        onSelectionChanged?()
+        return selectionVersion != version
+    }
+
+    /// Abandon the drag; the selection stays as it was.
+    func cancelSelectionDrag() {
+        guard selectionDrag != nil else { return }
+        selectionDrag = nil
+        onSelectionChanged?()
     }
 
     // MARK: fill, eyedropper, swap colours

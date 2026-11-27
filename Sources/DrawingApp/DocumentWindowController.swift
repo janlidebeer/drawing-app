@@ -55,6 +55,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             self?.inspector.refreshBrush()
             self?.canvas.brushDidChange()
         }
+        document.onSelectionChanged = { [weak self] in self?.canvas.selectionDidChange() }
         document.onLayersChanged = { [weak self] in
             self?.inspector.refreshLayers()
             self?.canvas.refreshAll()

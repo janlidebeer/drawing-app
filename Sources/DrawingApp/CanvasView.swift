@@ -16,8 +16,13 @@ final class CanvasView: MTKView {
     private var strokeActive = false
     /// True while the eyedropper is held down and following the pointer.
     private var sampling = false
+    /// True while a selection is being dragged out.
+    private var selecting = false
+    private var outlineVersion = -1
+    private var outlineSegments: [OutlineSegment] = []
     private var hasFitted = false
     private let brushCursor = BrushCursorView()
+    private let outline = SelectionOutlineView()
     private var lastPointer: Vec2?
 
     /// Called after something that should be saved changes (a stroke, undo, redo).
@@ -43,6 +48,7 @@ final class CanvasView: MTKView {
         }
         renderer = r
         delegate = r
+        addSubview(outline)
         addSubview(brushCursor)
     }
 
@@ -95,6 +101,7 @@ final class CanvasView: MTKView {
         renderer?.viewport = viewport
         draw()
         updateBrushCursor()
+        updateOutline()
     }
 
     /// The ring that shows the brush size under the pointer. It sits on top of the canvas and never takes clicks.
@@ -106,6 +113,21 @@ final class CanvasView: MTKView {
                            diameter: CGFloat(ringDiameter() * viewport.zoom),
                            erasing: document.tool == .erase)
     }
+
+    /// The selection's outline, and the shape being dragged. The outline is rebuilt only when the selection changes.
+    private func updateOutline() {
+        if outlineVersion != document.selectionVersion {
+            outlineVersion = document.selectionVersion
+            outlineSegments = document.selection?.outline() ?? []
+        }
+        outline.frame = bounds
+        var preview: (a: Vec2, b: Vec2, ellipse: Bool)?
+        if let d = document.selectionDrag { preview = (d.start, d.current, d.ellipse) }
+        outline.update(viewport: viewport, segments: outlineSegments, preview: preview)
+    }
+
+    /// Called when the selection was set, changed, cleared or is being dragged out.
+    func selectionDidChange() { updateOutline() }
 
     /// Canvas-pixel width of the mark the brush would leave right now.
     private func ringDiameter() -> Double {
@@ -132,7 +154,8 @@ final class CanvasView: MTKView {
 
     /// Holding Option turns any tool into the eyedropper for one click (the "modify" key, recon src 3 5).
     private func effectiveTool(for event: NSEvent) -> Tool {
-        event.modifierFlags.contains(.option) ? .eyedropper : document.tool
+        if document.tool.isSelection { return document.tool }   // there Option means subtract
+        return event.modifierFlags.contains(.option) ? .eyedropper : document.tool
     }
 
     private func pickColor(at c: Vec2) {
@@ -160,6 +183,14 @@ final class CanvasView: MTKView {
             }
             reportPointer(p, pressure: nil)
             return
+        case .selectRect, .selectEllipse:
+            // Shift adds to the selection, Option takes away from it, no key replaces it.
+            let mode: SelectionCombine = event.modifierFlags.contains(.option) ? .subtract
+                : (event.modifierFlags.contains(.shift) ? .add : .replace)
+            selecting = true
+            document.beginSelectionDrag(at: c, mode: mode)
+            reportSelectionDrag()
+            return
         default:
             break
         }
@@ -178,6 +209,11 @@ final class CanvasView: MTKView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if selecting {
+            document.updateSelectionDrag(to: viewport.viewToCanvas(point(of: event)))
+            reportSelectionDrag()
+            return
+        }
         if sampling {
             let p = point(of: event)
             pickColor(at: viewport.viewToCanvas(p))
@@ -197,12 +233,29 @@ final class CanvasView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if selecting {
+            selecting = false
+            document.endSelectionDrag(clickRadius: 3 / viewport.zoom)
+            reportView()
+            return
+        }
         if sampling { sampling = false; return }
         guard strokeActive else { return }
         strokeActive = false
         ringPressure = nil
         updateBrushCursor()
         if document.endStroke() { onEdited?() }
+    }
+
+    /// Escape while dragging out a selection cancels it and keeps the selection that was there.
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, selecting {
+            selecting = false
+            document.cancelSelectionDrag()
+            reportView()
+            return
+        }
+        super.keyDown(with: event)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -300,6 +353,8 @@ final class CanvasView: MTKView {
     @objc func selectSmudge(_ sender: Any?) { document.tool = .smudge; reportView() }
     @objc func selectEyedropper(_ sender: Any?) { document.tool = .eyedropper; reportView() }
     @objc func selectFill(_ sender: Any?) { document.tool = .fill; reportView() }
+    @objc func selectRectangleTool(_ sender: Any?) { document.tool = .selectRect; reportView() }
+    @objc func selectEllipseTool(_ sender: Any?) { document.tool = .selectEllipse; reportView() }
     @objc func swapColors(_ sender: Any?) { document.swapColors() }
 
     /// [ and ] change the size by 5 percent, as in the shortcut list (recon, src 5).
@@ -318,6 +373,12 @@ final class CanvasView: MTKView {
         let zoomPercent = Int((viewport.zoom * 100).rounded())
         let tool = document.tool.label
         onStatus?("\(tool)   size \(Int(document.brushSize.rounded())) px   zoom \(zoomPercent)%")
+    }
+
+    private func reportSelectionDrag() {
+        guard let d = document.selectionDrag else { return }
+        let r = SelectionGeometry.rect(from: d.start, to: d.current, width: document.canvasWidth, height: document.canvasHeight)
+        onStatus?("\(document.tool.label)   \(r.width) x \(r.height) px")
     }
 
     private func reportPointer(_ p: Vec2, pressure: Double?) {
@@ -341,6 +402,8 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(selectSmudge(_:)): item.state = document.tool == .smudge ? .on : .off; return true
         case #selector(selectEyedropper(_:)): item.state = document.tool == .eyedropper ? .on : .off; return true
         case #selector(selectFill(_:)): item.state = document.tool == .fill ? .on : .off; return true
+        case #selector(selectRectangleTool(_:)): item.state = document.tool == .selectRect ? .on : .off; return true
+        case #selector(selectEllipseTool(_:)): item.state = document.tool == .selectEllipse ? .on : .off; return true
         case #selector(selectEverything(_:)), #selector(invertSelection(_:)): return !strokeActive
         case #selector(clearSelection(_:)): return document.hasSelection && !strokeActive
         case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive
