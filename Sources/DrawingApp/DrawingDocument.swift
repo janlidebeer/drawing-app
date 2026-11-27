@@ -126,6 +126,13 @@ final class DrawingDocument {
     var onBrushChanged: (() -> Void)?
     /// A layer was added, removed, moved, renamed or changed, or the active layer changed.
     var onLayersChanged: (() -> Void)?
+    /// The selection was set, changed or cleared.
+    var onSelectionChanged: (() -> Void)?
+
+    /// The selected part of the canvas, or nil when nothing is selected (then everything can be painted).
+    /// A selection is a view of the canvas, not an edit: it is not saved and not part of undo.
+    private(set) var selection: SelectionMask?
+    var hasSelection: Bool { selection != nil }
 
     private var engine: StrokeDrawing?
     private var engineLayer: DocumentLayer?
@@ -230,6 +237,36 @@ final class DrawingDocument {
         commit(.pixels(layer))
         if tool == .paint { RecentColors.shared.use(color) }
         return true
+    }
+
+    // MARK: selection
+
+    private func setSelection(_ mask: SelectionMask?) {
+        let next = (mask?.isEmpty ?? true) ? nil : mask
+        if next == selection { return }
+        selection = next
+        onSelectionChanged?()
+    }
+
+    func selectAll() {
+        setSelection(SelectionMask.all(width: canvasWidth, height: canvasHeight))
+    }
+
+    func deselect() { setSelection(nil) }
+
+    /// Swap selected and unselected. With no selection this selects everything.
+    func invertSelection() {
+        guard let s = selection else { selectAll(); return }
+        setSelection(s.inverted())
+    }
+
+    /// Select a rectangle or an ellipse given by canvas pixels. `mode` joins it to the current selection.
+    func select(rect: IntRect, ellipse: Bool, mode: SelectionCombine = .replace) {
+        let w = canvasWidth, h = canvasHeight
+        let shape = ellipse ? SelectionMask.ellipse(width: w, height: h, rect: rect)
+                            : SelectionMask.rectangle(width: w, height: h, rect: rect)
+        let base = selection ?? SelectionMask.none(width: w, height: h)
+        setSelection(base.combined(with: shape, mode: mode))
     }
 
     // MARK: fill, eyedropper, swap colours

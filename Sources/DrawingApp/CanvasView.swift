@@ -273,6 +273,10 @@ final class CanvasView: MTKView {
         document.setLayerAlphaLock(document.activeIndex, !document.activeLayer.info.alphaLock)
     }
 
+    @objc func selectEverything(_ sender: Any?) { document.selectAll() }
+    @objc func clearSelection(_ sender: Any?) { document.deselect() }
+    @objc func invertSelection(_ sender: Any?) { document.invertSelection() }
+
     @objc func zoomIn(_ sender: Any?) { zoomAtCentre(1.25) }
     @objc func zoomOut(_ sender: Any?) { zoomAtCentre(0.8) }
 
@@ -337,6 +341,8 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(selectSmudge(_:)): item.state = document.tool == .smudge ? .on : .off; return true
         case #selector(selectEyedropper(_:)): item.state = document.tool == .eyedropper ? .on : .off; return true
         case #selector(selectFill(_:)): item.state = document.tool == .fill ? .on : .off; return true
+        case #selector(selectEverything(_:)), #selector(invertSelection(_:)): return !strokeActive
+        case #selector(clearSelection(_:)): return document.hasSelection && !strokeActive
         case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive
         case #selector(newLayer(_:)), #selector(duplicateLayer(_:)): return document.canAddLayer && !strokeActive
         case #selector(mergeLayerDown(_:)): return document.canMergeDown && !strokeActive

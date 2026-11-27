@@ -8,6 +8,7 @@ enum MenuBuilder {
         main.addItem(submenuItem(appMenu()))
         main.addItem(submenuItem(fileMenu(target: target)))
         main.addItem(submenuItem(editMenu()))
+        main.addItem(submenuItem(selectMenu()))
         main.addItem(submenuItem(toolMenu()))
         main.addItem(submenuItem(layerMenu()))
         main.addItem(submenuItem(viewMenu()))
@@ -72,6 +73,14 @@ enum MenuBuilder {
         let m = NSMenu(title: "Edit")
         m.addItem(item("Undo", Selector(("undo:")), "z"))
         m.addItem(item("Redo", Selector(("redo:")), "z", [.command, .shift]))
+        return m
+    }
+
+    private static func selectMenu() -> NSMenu {
+        let m = NSMenu(title: "Select")
+        m.addItem(item("Select All", Selector(("selectEverything:")), "a"))
+        m.addItem(item("Deselect", Selector(("clearSelection:")), "d"))
+        m.addItem(item("Invert Selection", Selector(("invertSelection:")), "i", [.command, .shift]))
         return m
     }
 
