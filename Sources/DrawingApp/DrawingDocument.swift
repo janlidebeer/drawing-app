@@ -215,6 +215,7 @@ final class DrawingDocument {
         } else {
             e = StrokeEngine(layer: layer.store, settings: settings(), color: color)
         }
+        e.mask = selection
         engine = e
         engineLayer = layer
         return e.begin(x: x, y: y, pressure: pressure)
@@ -278,7 +279,8 @@ final class DrawingDocument {
         let layer = activeLayer
         guard let result = FloodFill.fill(layer: layer.store, x: x, y: y, color: (color.r, color.g, color.b),
                                           tolerance: Int((fillThreshold * 255).rounded()),
-                                          alphaLock: layer.info.alphaLock) else { return nil }
+                                          alphaLock: layer.info.alphaLock,
+                                          mask: selection) else { return nil }
         layer.history.record(before: result.before)
         layer.dirty.formUnion(result.before.keys)
         commit(.pixels(layer))
@@ -470,9 +472,49 @@ final class DrawingDocument {
     func clearActiveLayer() -> Bool {
         guard canPaint else { return false }
         let layer = activeLayer
+        if let sel = selection, sel.width == canvasWidth, sel.height == canvasHeight {
+            return clearSelected(sel, in: layer)
+        }
         let before = layer.store.snapshot()
         if before.isEmpty { return false }
         for key in before.keys { layer.store.setTile(key, nil) }
+        layer.history.record(before: before)
+        layer.dirty.formUnion(before.keys)
+        commit(.pixels(layer))
+        onLayersChanged?()
+        return true
+    }
+
+    /// Clears only the selected pixels of a layer (partly selected pixels fade by that fraction).
+    private func clearSelected(_ sel: SelectionMask, in layer: DocumentLayer) -> Bool {
+        let ts = TileStore.tileSize
+        var before: [TileKey: [UInt8]] = [:]
+        for key in layer.store.tileKeys(covering: sel.bounds) {
+            guard let tile = layer.store.tile(at: key) else { continue }
+            let r = layer.store.rect(of: key)
+            var out = tile
+            var changed = false
+            for y in r.y0..<r.y1 {
+                for x in r.x0..<r.x1 {
+                    let m = Int(sel.data[y * sel.width + x])
+                    if m == 0 { continue }
+                    let o = ((y % ts) * ts + (x % ts)) * 4
+                    for ch in 0..<4 {
+                        let v = (Int(out[o + ch]) * (255 - m) + 127) / 255
+                        if v != Int(out[o + ch]) {
+                            out[o + ch] = UInt8(v)
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if changed {
+                before[key] = tile
+                layer.store.setTile(key, out)
+                layer.store.removeTileIfEmpty(key)
+            }
+        }
+        if before.isEmpty { return false }
         layer.history.record(before: before)
         layer.dirty.formUnion(before.keys)
         commit(.pixels(layer))

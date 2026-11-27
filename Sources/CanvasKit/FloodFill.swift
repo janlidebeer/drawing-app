@@ -19,16 +19,20 @@ public enum FloodFill {
     /// Returns nil when the point is outside the canvas or the fill would change nothing.
     public static func fill(layer: TileStore, x: Int, y: Int,
                             color: (r: UInt8, g: UInt8, b: UInt8), tolerance: Int,
-                            alphaLock: Bool = false) -> Result? {
+                            alphaLock: Bool = false, mask: SelectionMask? = nil) -> Result? {
         let w = layer.width, h = layer.height
         guard x >= 0, y >= 0, x < w, y < h else { return nil }
         let tol = max(0, min(255, tolerance))
         let flat = flatten(layer)
+        // Pixels outside the selection act as walls, so the fill stops at the selection edge.
+        let md: [UInt8]? = (mask != nil && mask!.width == w && mask!.height == h) ? mask!.data : nil
+        if let md = md, md[y * w + x] < 128 { return nil }
 
         let seed = (y * w + x) * 4
         let t0 = Int(flat[seed]), t1 = Int(flat[seed + 1]), t2 = Int(flat[seed + 2]), t3 = Int(flat[seed + 3])
 
         func matches(_ i: Int) -> Bool {
+            if let md = md, md[i] < 128 { return false }
             let o = i * 4
             return abs(Int(flat[o]) - t0) <= tol && abs(Int(flat[o + 1]) - t1) <= tol
                 && abs(Int(flat[o + 2]) - t2) <= tol && abs(Int(flat[o + 3]) - t3) <= tol

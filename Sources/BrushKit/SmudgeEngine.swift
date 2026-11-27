@@ -21,6 +21,8 @@ public final class SmudgeEngine: StrokeDrawing {
     private let reach: Int
     private var side: Int { 2 * reach + 1 }
     public private(set) var isActive = false
+    /// When set, only selected pixels are smudged, scaled by how selected they are.
+    public var mask: SelectionMask?
 
     public init(layer: TileStore, settings: BrushSettings) {
         self.layer = layer
@@ -54,6 +56,7 @@ public final class SmudgeEngine: StrokeDrawing {
         guard isActive else { return [] }
         isActive = false
         for key in snapshots.keys { layer.removeTileIfEmpty(key) }
+        snapshots = snapshots.filter { (layer.tile(at: $0.key) ?? []) != $0.value }
         history?.record(before: snapshots)
         let touched = Array(snapshots.keys)
         snapshots.removeAll()
@@ -122,6 +125,8 @@ public final class SmudgeEngine: StrokeDrawing {
         let hold = Float(0.6 + 0.3 * min(1, max(0, settings.opacity)))
         let alphaLock = settings.alphaLock
         var mixed = [Float](repeating: 0, count: 4)
+        let lw = layer.width
+        let maskData: [UInt8]? = (mask != nil && mask!.width == layer.width && mask!.height == layer.height) ? mask!.data : nil
 
         for key in layer.tileKeys(covering: area) {
             if snapshots[key] == nil { snapshots[key] = layer.tile(at: key) ?? [] }
@@ -134,8 +139,13 @@ public final class SmudgeEngine: StrokeDrawing {
                         let dx = Double(x) + 0.5 - s.x
                         let dy = Double(y) + 0.5 - s.y
                         let d = (dx * dx + dy * dy).squareRoot()
-                        let f = Float(smoothstep((s.radius - d) / feather))
+                        var f = Float(smoothstep((s.radius - d) / feather))
                         if f <= 0 { continue }
+                        if let md = maskData {
+                            let mv = md[y * lw + x]
+                            if mv == 0 { continue }
+                            f *= Float(mv) / 255
+                        }
                         let ox = x - cx, oy = y - cy
                         if abs(ox) > reach || abs(oy) > reach { continue }
 

@@ -21,6 +21,8 @@ public final class StrokeEngine {
     private var smoothed: (x: Double, y: Double)?
     private var dirty = IntRect(x0: 0, y0: 0, x1: 0, y1: 0)
     public private(set) var isActive = false
+    /// When set, only selected pixels change, and a partly selected pixel changes by that fraction.
+    public var mask: SelectionMask?
 
     public init(layer: TileStore, settings: BrushSettings, color: PaintColor) {
         self.layer = layer
@@ -54,6 +56,8 @@ public final class StrokeEngine {
         guard isActive else { return [] }
         isActive = false
         for key in snapshots.keys { layer.removeTileIfEmpty(key) }
+        // A tile the selection kept untouched needs no undo step.
+        snapshots = snapshots.filter { (layer.tile(at: $0.key) ?? []) != $0.value }
         history?.record(before: snapshots)
         let touched = Array(snapshots.keys)
         snapshots.removeAll()
@@ -115,6 +119,8 @@ public final class StrokeEngine {
         let src: [Double] = [Double(color.r), Double(color.g), Double(color.b), 255]
         let opacity = settings.opacity
         let alphaLock = settings.alphaLock
+        let lw = layer.width
+        let maskData: [UInt8]? = (mask != nil && mask!.width == layer.width && mask!.height == layer.height) ? mask!.data : nil
 
         for key in layer.tileKeys(covering: area) {
             if snapshots[key] == nil {
@@ -134,6 +140,12 @@ public final class StrokeEngine {
                             let d = (dx * dx + dy * dy).squareRoot()
                             let a = smoothstep((s.radius - d) / feather) * strength
                             if a <= 0 { continue }
+                            var maskScale = 1.0
+                            if let md = maskData {
+                                let mv = md[y * lw + x]
+                                if mv == 0 { continue }
+                                maskScale = Double(mv) / 255
+                            }
 
                             let li = (y % ts) * ts + (x % ts)
                             let c0 = cov[li]
@@ -141,7 +153,7 @@ public final class StrokeEngine {
                             if c1 == c0 { continue }
                             cov[li] = c1
 
-                            let aa = Double(c1) * opacity
+                            let aa = Double(c1) * opacity * maskScale
                             let o = li * 4
                             if alphaLock {
                                 // Keep each pixel's own transparency; only its colour changes.

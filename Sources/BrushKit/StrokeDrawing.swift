@@ -8,6 +8,8 @@ public protocol StrokeDrawing: AnyObject {
     /// Finish the stroke, record one undo entry, and return the tiles it touched.
     @discardableResult func end(history: UndoHistory?) -> [TileKey]
     func cancel()
+    /// The selection the stroke must stay inside; nil paints anywhere.
+    var mask: SelectionMask? { get set }
 }
 
 extension StrokeEngine: StrokeDrawing {}
