@@ -36,6 +36,16 @@ struct CanvasPreset: Equatable {
     static let all = [square2048, square4096]
 }
 
+/// The parts of a layer that a person can change from the panel. Undo for layer changes swaps these.
+struct LayerLook: Equatable {
+    var name: String
+    var visible: Bool
+    var opacity: Double
+    var blendMode: String
+    var locked: Bool
+    var alphaLock: Bool
+}
+
 /// One layer while its artwork is open: what the manifest says about it, its pixels, its own undo
 /// history, and the tiles changed since the last save.
 final class DocumentLayer {
@@ -47,6 +57,46 @@ final class DocumentLayer {
     init(info: Manifest.LayerInfo, store: TileStore) {
         self.info = info
         self.store = store
+    }
+
+    var look: LayerLook {
+        get {
+            LayerLook(name: info.name, visible: info.visible, opacity: info.opacity,
+                      blendMode: info.blendMode, locked: info.locked, alphaLock: info.alphaLock)
+        }
+        set {
+            info.name = newValue.name
+            info.visible = newValue.visible
+            info.opacity = newValue.opacity
+            info.blendMode = newValue.blendMode
+            info.locked = newValue.locked
+            info.alphaLock = newValue.alphaLock
+        }
+    }
+
+    var blend: BlendMode { BlendMode(name: info.blendMode) }
+}
+
+/// The layer list as it was at one moment: which layers, in what order, which is active, how each looks.
+private struct StackState {
+    var layers: [DocumentLayer]
+    var active: Int
+    var looks: [LayerLook]
+}
+
+/// One undoable step. A stroke, fill or clear is `pixels` (the layer keeps the tiles). Adding, deleting,
+/// moving or changing a layer is `stack`. Merge Down is both, in one step.
+private indirect enum UndoEntry {
+    case pixels(DocumentLayer)
+    case stack(before: StackState, after: StackState)
+    case group([UndoEntry])
+
+    var changesStack: Bool {
+        switch self {
+        case .pixels: return false
+        case .stack: return true
+        case .group(let items): return items.contains { $0.changesStack }
+        }
     }
 }
 
@@ -79,9 +129,11 @@ final class DrawingDocument {
 
     private var engine: StrokeDrawing?
     private var engineLayer: DocumentLayer?
-    /// Ids of the layers that got each undoable stroke, oldest first. Lets undo walk across layers.
-    private var undoOrder: [String] = []
-    private var redoOrder: [String] = []
+    private var undoStack: [UndoEntry] = []
+    private var redoStack: [UndoEntry] = []
+    /// Lets a run of slider changes (layer opacity) count as one undo step.
+    private var lastCoalesceKey: String?
+    private var lastCoalesceTime = Date.distantPast
     private(set) var isEdited = false
     private var thumbnailStale = true
 
@@ -131,16 +183,17 @@ final class DrawingDocument {
     /// Every layer for the compositor. A hidden layer is passed with opacity 0, which the compositor skips,
     /// so the list is never empty and always carries the canvas size.
     var compositeLayers: [CompositeLayer] {
-        layers.map { CompositeLayer(store: $0.store, opacity: $0.info.visible ? $0.info.opacity : 0) }
+        layers.map { CompositeLayer(store: $0.store, opacity: $0.info.visible ? $0.info.opacity : 0, blend: $0.blend) }
     }
 
     func settings() -> BrushSettings {
         BrushSettings(kind: tool == .erase ? .erase : (tool == .smudge ? .smudge : .paint), size: brushSize, hardness: 0.85, spacing: 0.1,
-                      opacity: brushOpacity, minScale: pressureSizing ? 0.2 : 1, smoothing: tool == .paint ? 0.2 : 0.1)
+                      opacity: brushOpacity, minScale: pressureSizing ? 0.2 : 1, smoothing: tool == .paint ? 0.2 : 0.1,
+                      alphaLock: activeLayer.info.alphaLock)
     }
 
-    /// False when the active layer is hidden: strokes would draw something the person cannot see.
-    var canPaint: Bool { activeLayer.info.visible }
+    /// False when the active layer is hidden (strokes would draw something the person cannot see) or locked.
+    var canPaint: Bool { activeLayer.info.visible && !activeLayer.info.locked }
 
     // MARK: drawing. Coordinates are canvas pixels.
 
@@ -174,10 +227,7 @@ final class DrawingDocument {
         let touched = e.end(history: layer.history)
         if touched.isEmpty { return false }
         layer.dirty.formUnion(touched)
-        undoOrder.append(layer.info.id)
-        if undoOrder.count > Self.maxUndoSteps { undoOrder.removeFirst(undoOrder.count - Self.maxUndoSteps) }
-        redoOrder.removeAll()
-        markEdited()
+        commit(.pixels(layer))
         if tool == .paint { RecentColors.shared.use(color) }
         return true
     }
@@ -190,13 +240,11 @@ final class DrawingDocument {
         guard canPaint else { return nil }
         let layer = activeLayer
         guard let result = FloodFill.fill(layer: layer.store, x: x, y: y, color: (color.r, color.g, color.b),
-                                          tolerance: Int((fillThreshold * 255).rounded())) else { return nil }
+                                          tolerance: Int((fillThreshold * 255).rounded()),
+                                          alphaLock: layer.info.alphaLock) else { return nil }
         layer.history.record(before: result.before)
         layer.dirty.formUnion(result.before.keys)
-        undoOrder.append(layer.info.id)
-        if undoOrder.count > Self.maxUndoSteps { undoOrder.removeFirst(undoOrder.count - Self.maxUndoSteps) }
-        redoOrder.removeAll()
-        markEdited()
+        commit(.pixels(layer))
         RecentColors.shared.use(color)
         return result.rect
     }
@@ -228,28 +276,91 @@ final class DrawingDocument {
         RecentColors.shared.use(current)
     }
 
-    // MARK: undo and redo, across layers. They return the pixel area that changed, for the renderer.
+    // MARK: undo and redo. One list of steps, strokes and layer changes together.
 
-    var canUndo: Bool { !undoOrder.isEmpty }
-    var canRedo: Bool { !redoOrder.isEmpty }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
-    func undo() -> IntRect? { step(from: &undoOrder, to: &redoOrder) { $0.history.undo(on: $0.store) } }
-    func redo() -> IntRect? { step(from: &redoOrder, to: &undoOrder) { $0.history.redo(on: $0.store) } }
+    /// Both return the pixel area that changed, for the renderer.
+    func undo() -> IntRect? { step(undoing: true) }
+    func redo() -> IntRect? { step(undoing: false) }
 
-    private func step(from source: inout [String], to target: inout [String],
-                      _ action: (DocumentLayer) -> [TileKey]?) -> IntRect? {
-        while let id = source.popLast() {
-            guard let layer = layers.first(where: { $0.info.id == id }),
-                  let keys = action(layer) else { continue }
-            target.append(id)
-            layer.dirty.formUnion(keys)
+    private func commit(_ entry: UndoEntry) {
+        undoStack.append(entry)
+        if undoStack.count > Self.maxUndoSteps { undoStack.removeFirst(undoStack.count - Self.maxUndoSteps) }
+        redoStack.removeAll()
+        lastCoalesceKey = nil
+        markEdited()
+    }
+
+    private func step(undoing: Bool) -> IntRect? {
+        lastCoalesceKey = nil
+        while let entry = undoing ? undoStack.popLast() : redoStack.popLast() {
+            guard let rect = apply(entry, undoing: undoing) else { continue }
+            if undoing { redoStack.append(entry) } else { undoStack.append(entry) }
             markEdited()
-            return keys.reduce(IntRect(x0: 0, y0: 0, x1: 0, y1: 0)) { $0.union(layer.store.rect(of: $1)) }
+            if entry.changesStack { onLayersChanged?() }
+            return rect
         }
         return nil
     }
 
-    // MARK: layers. Changing these is not undoable yet (milestone 2b).
+    private func apply(_ entry: UndoEntry, undoing: Bool) -> IntRect? {
+        let none = IntRect(x0: 0, y0: 0, x1: 0, y1: 0)
+        switch entry {
+        case .pixels(let layer):
+            guard let keys = undoing ? layer.history.undo(on: layer.store) : layer.history.redo(on: layer.store) else { return nil }
+            layer.dirty.formUnion(keys)
+            return keys.reduce(none) { $0.union(layer.store.rect(of: $1)) }
+        case .stack(let before, let after):
+            restore(undoing ? before : after)
+            return fullRect
+        case .group(let items):
+            var rect = none
+            for item in (undoing ? Array(items.reversed()) : items) {
+                guard let r = apply(item, undoing: undoing) else { return nil }
+                rect = rect.union(r)
+            }
+            return rect
+        }
+    }
+
+    private func captureStack() -> StackState {
+        StackState(layers: layers, active: activeIndex, looks: layers.map { $0.look })
+    }
+
+    private func restore(_ s: StackState) {
+        let present = Set(layers.map { ObjectIdentifier($0) })
+        for l in s.layers where !present.contains(ObjectIdentifier(l)) {
+            // Coming back after being removed. A save in between may have deleted its files, so write it all again.
+            l.info.tiles = [:]
+            l.dirty = Set(l.store.tiles.keys)
+        }
+        layers = s.layers
+        for (l, look) in zip(s.layers, s.looks) { l.look = look }
+        activeIndex = min(max(s.active, 0), layers.count - 1)
+    }
+
+    /// Runs a change to the layer list as one undo step. With a `coalesce` key, quick repeats of the same
+    /// change (dragging the opacity slider) are folded into the step before.
+    private func changeStack(coalesce key: String? = nil, _ body: () -> Void) {
+        let now = Date()
+        let before = captureStack()
+        body()
+        let after = captureStack()
+        if let key = key, key == lastCoalesceKey, now.timeIntervalSince(lastCoalesceTime) < 1.0,
+           case .stack(let first, _)? = undoStack.last {
+            undoStack[undoStack.count - 1] = .stack(before: first, after: after)
+            markEdited()
+        } else {
+            commit(.stack(before: before, after: after))
+        }
+        lastCoalesceKey = key
+        lastCoalesceTime = now
+        onLayersChanged?()
+    }
+
+    // MARK: layers
 
     func selectLayer(_ index: Int) {
         guard index >= 0, index < layers.count, index != activeIndex else { return }
@@ -257,29 +368,52 @@ final class DrawingDocument {
         onLayersChanged?()
     }
 
+    /// The most layers this canvas size allows, so that a full stack still fits in memory (about 1.5 GB).
+    var maxLayers: Int {
+        let perLayer = max(1, canvasWidth * canvasHeight * 4)
+        return max(4, min(100, 1_500_000_000 / perLayer))
+    }
+
+    var canAddLayer: Bool { layers.count < maxLayers }
+
+    private func insertAboveActive(_ layer: DocumentLayer) {
+        changeStack {
+            layers.insert(layer, at: activeIndex + 1)
+            activeIndex += 1
+        }
+    }
+
     /// A new empty layer above the active one.
     func addLayer() {
+        guard canAddLayer else { return }
         var n = layers.count + 1
         while layers.contains(where: { $0.info.name == "Layer \(n)" }) { n += 1 }
         let info = Manifest.LayerInfo(id: UUID().uuidString.lowercased(), name: "Layer \(n)")
-        let layer = DocumentLayer(info: info, store: TileStore(width: canvasWidth, height: canvasHeight))
-        layers.insert(layer, at: activeIndex + 1)
-        activeIndex += 1
-        markEdited()
-        onLayersChanged?()
+        insertAboveActive(DocumentLayer(info: info, store: TileStore(width: canvasWidth, height: canvasHeight)))
+    }
+
+    /// A copy of the active layer, with its pixels, above it.
+    func duplicateActiveLayer() {
+        guard canAddLayer else { return }
+        let source = activeLayer
+        let store = TileStore(width: canvasWidth, height: canvasHeight)
+        for (key, tile) in source.store.tiles { store.setTile(key, tile) }
+        let info = Manifest.LayerInfo(id: UUID().uuidString.lowercased(), name: source.info.name + " copy",
+                                      visible: source.info.visible, opacity: source.info.opacity,
+                                      blendMode: source.info.blendMode, alphaLock: source.info.alphaLock)
+        let copy = DocumentLayer(info: info, store: store)
+        copy.dirty = Set(store.tiles.keys)
+        insertAboveActive(copy)
     }
 
     var canDeleteLayer: Bool { layers.count > 1 }
 
     func deleteActiveLayer() {
         guard canDeleteLayer else { return }
-        let id = layers[activeIndex].info.id
-        layers.remove(at: activeIndex)
-        undoOrder.removeAll { $0 == id }
-        redoOrder.removeAll { $0 == id }
-        activeIndex = min(activeIndex, layers.count - 1)
-        markEdited()
-        onLayersChanged?()
+        changeStack {
+            layers.remove(at: activeIndex)
+            activeIndex = min(activeIndex, layers.count - 1)
+        }
     }
 
     var canMoveActiveLayerUp: Bool { activeIndex < layers.count - 1 }
@@ -288,34 +422,75 @@ final class DrawingDocument {
     func moveActiveLayer(up: Bool) {
         let to = activeIndex + (up ? 1 : -1)
         guard to >= 0, to < layers.count else { return }
-        layers.swapAt(activeIndex, to)
-        activeIndex = to
-        markEdited()
+        changeStack {
+            layers.swapAt(activeIndex, to)
+            activeIndex = to
+        }
+    }
+
+    /// Empties the active layer. False if it is locked, hidden or already empty.
+    @discardableResult
+    func clearActiveLayer() -> Bool {
+        guard canPaint else { return false }
+        let layer = activeLayer
+        let before = layer.store.snapshot()
+        if before.isEmpty { return false }
+        for key in before.keys { layer.store.setTile(key, nil) }
+        layer.history.record(before: before)
+        layer.dirty.formUnion(before.keys)
+        commit(.pixels(layer))
         onLayersChanged?()
+        return true
+    }
+
+    /// Needs a layer below that is not locked.
+    var canMergeDown: Bool { activeIndex > 0 && !layers[activeIndex - 1].info.locked }
+
+    /// Mixes the active layer into the one below it, using its opacity and blend mode, and removes it.
+    func mergeActiveLayerDown() {
+        guard canMergeDown else { return }
+        let upper = activeLayer
+        let lower = layers[activeIndex - 1]
+        let touched = Compositing.merge(top: upper.store, opacity: upper.info.visible ? upper.info.opacity : 0,
+                                        blend: upper.blend, into: lower.store)
+        var items: [UndoEntry] = []
+        if !touched.isEmpty {
+            lower.history.record(before: touched)
+            lower.dirty.formUnion(touched.keys)
+            items.append(.pixels(lower))
+        }
+        let before = captureStack()
+        layers.remove(at: activeIndex)
+        activeIndex -= 1
+        items.append(.stack(before: before, after: captureStack()))
+        commit(.group(items))
+        onLayersChanged?()
+    }
+
+    private func editLook(_ index: Int, coalesce key: String? = nil, _ change: (inout LayerLook) -> Void) {
+        guard index >= 0, index < layers.count else { return }
+        var look = layers[index].look
+        change(&look)
+        if look == layers[index].look { return }
+        changeStack(coalesce: key) { layers[index].look = look }
     }
 
     func renameLayer(_ index: Int, to name: String) {
-        guard index >= 0, index < layers.count else { return }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty || clean == layers[index].info.name { return }
-        layers[index].info.name = clean
-        markEdited()
-        onLayersChanged?()
+        if clean.isEmpty { return }
+        editLook(index) { $0.name = clean }
     }
 
-    func setLayerVisible(_ index: Int, _ visible: Bool) {
-        guard index >= 0, index < layers.count, layers[index].info.visible != visible else { return }
-        layers[index].info.visible = visible
-        markEdited()
-        onLayersChanged?()
-    }
+    func setLayerVisible(_ index: Int, _ visible: Bool) { editLook(index) { $0.visible = visible } }
 
     func setLayerOpacity(_ index: Int, _ opacity: Double) {
         guard index >= 0, index < layers.count else { return }
-        layers[index].info.opacity = min(max(opacity, 0), 1)
-        markEdited()
-        onLayersChanged?()
+        editLook(index, coalesce: "opacity-\(layers[index].info.id)") { $0.opacity = min(max(opacity, 0), 1) }
     }
+
+    func setLayerBlend(_ index: Int, _ mode: BlendMode) { editLook(index) { $0.blendMode = mode.rawValue } }
+    func setLayerLocked(_ index: Int, _ locked: Bool) { editLook(index) { $0.locked = locked } }
+    func setLayerAlphaLock(_ index: Int, _ on: Bool) { editLook(index) { $0.alphaLock = on } }
 
     private func markEdited() {
         isEdited = true

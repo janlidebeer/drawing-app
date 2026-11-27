@@ -120,6 +120,8 @@ public final class SmudgeEngine: StrokeDrawing {
         let feather = max(1.0, s.radius * (1 - settings.hardness))
         let strength = Float(0.3 * min(1, max(0.01, settings.opacity)))
         let hold = Float(0.6 + 0.3 * min(1, max(0, settings.opacity)))
+        let alphaLock = settings.alphaLock
+        var mixed = [Float](repeating: 0, count: 4)
 
         for key in layer.tileKeys(covering: area) {
             if snapshots[key] == nil { snapshots[key] = layer.tile(at: key) ?? [] }
@@ -141,6 +143,22 @@ public final class SmudgeEngine: StrokeDrawing {
                         let li = ((y % ts) * ts + (x % ts)) * 4
                         let w = f * strength
                         let pick = f * (1 - hold)
+                        if alphaLock {
+                            let oa = pixels[li + 3]
+                            if oa == 0 { continue }
+                            for ch in 0..<4 {
+                                let old = Float(pixels[li + ch])
+                                let c = carry[bi + ch]
+                                mixed[ch] = old * (1 - w) + c * w
+                                carry[bi + ch] = c * (1 - pick) + old * pick
+                            }
+                            for ch in 0..<3 {
+                                let straight = mixed[3] > 0.5 ? min(1, mixed[ch] / mixed[3]) : Float(pixels[li + ch]) / Float(oa)
+                                pixels[li + ch] = UInt8(min(255, max(0, Int(straight * Float(oa) + 0.5))))
+                            }
+                            touched = touched.union(IntRect(x0: x, y0: y, x1: x + 1, y1: y + 1))
+                            continue
+                        }
                         for ch in 0..<4 {
                             let old = Float(pixels[li + ch])
                             let c = carry[bi + ch]

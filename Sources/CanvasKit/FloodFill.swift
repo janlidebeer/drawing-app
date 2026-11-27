@@ -18,7 +18,8 @@ public enum FloodFill {
 
     /// Returns nil when the point is outside the canvas or the fill would change nothing.
     public static func fill(layer: TileStore, x: Int, y: Int,
-                            color: (r: UInt8, g: UInt8, b: UInt8), tolerance: Int) -> Result? {
+                            color: (r: UInt8, g: UInt8, b: UInt8), tolerance: Int,
+                            alphaLock: Bool = false) -> Result? {
         let w = layer.width, h = layer.height
         guard x >= 0, y >= 0, x < w, y < h else { return nil }
         let tol = max(0, min(255, tolerance))
@@ -51,7 +52,9 @@ public enum FloodFill {
             for cx in lx...rx {
                 filled[row + cx] = true
                 let o = (row + cx) * 4
-                if flat[o] != color.r || flat[o + 1] != color.g || flat[o + 2] != color.b || flat[o + 3] != 255 {
+                if alphaLock {
+                    if flat[o + 3] != 0 { changed = true }
+                } else if flat[o] != color.r || flat[o + 1] != color.g || flat[o + 2] != color.b || flat[o + 3] != 255 {
                     changed = true
                 }
             }
@@ -93,6 +96,14 @@ public enum FloodFill {
                 for yy in tr.y0..<tr.y1 {
                     for xx in tr.x0..<tr.x1 where filled[yy * w + xx] {
                         let o = ((yy % ts) * ts + (xx % ts)) * 4
+                        if alphaLock {
+                            let a = Int(px[o + 3])
+                            if a == 0 { continue }
+                            px[o] = UInt8((Int(color.r) * a + 127) / 255)
+                            px[o + 1] = UInt8((Int(color.g) * a + 127) / 255)
+                            px[o + 2] = UInt8((Int(color.b) * a + 127) / 255)
+                            continue
+                        }
                         px[o] = color.r
                         px[o + 1] = color.g
                         px[o + 2] = color.b

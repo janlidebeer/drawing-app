@@ -201,3 +201,25 @@ final class PNGExporterTests: XCTestCase {
     }
 }
 #endif
+
+
+final class LayerInfoCompatibilityTests: XCTestCase {
+    func testFilesFromBeforeLocksOpenUnlocked() throws {
+        let json = """
+        {"id":"a","name":"Layer 1","visible":true,"opacity":0.5,"blendMode":"multiply","generation":3,"tiles":{"0_0":2}}
+        """
+        let info = try JSONDecoder().decode(Manifest.LayerInfo.self, from: Data(json.utf8))
+        XCTAssertFalse(info.locked)
+        XCTAssertFalse(info.alphaLock)
+        XCTAssertEqual(info.blendMode, "multiply")
+        XCTAssertEqual(info.tiles, ["0_0": 2])
+    }
+
+    func testLocksSurviveARoundTrip() throws {
+        let info = Manifest.LayerInfo(id: "a", name: "L", locked: true, alphaLock: true)
+        let back = try JSONDecoder().decode(Manifest.LayerInfo.self, from: JSONEncoder().encode(info))
+        XCTAssertEqual(back, info)
+        XCTAssertTrue(back.locked)
+        XCTAssertTrue(back.alphaLock)
+    }
+}

@@ -27,5 +27,7 @@ let package = Package(
         .testTarget(name: "CanvasKitTests", dependencies: ["CanvasKit"]),
         .testTarget(name: "BrushKitTests", dependencies: ["BrushKit", "CanvasKit", "InputKit"]),
         .testTarget(name: "DocumentKitTests", dependencies: ["DocumentKit", "CanvasKit"]),
+        // The app's own document logic (layers, undo, saving), tested without opening a window.
+        .testTarget(name: "DrawingAppTests", dependencies: ["DrawingApp", "BrushKit", "CanvasKit", "DocumentKit"]),
     ]
 )

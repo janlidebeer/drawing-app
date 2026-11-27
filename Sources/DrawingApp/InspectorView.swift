@@ -1,5 +1,6 @@
 import AppKit
 import BrushKit
+import CanvasKit
 
 /// One row of the layer list: a visibility toggle and the name. Click selects; double-click renames.
 private final class LayerRowView: NSView {
@@ -10,7 +11,7 @@ private final class LayerRowView: NSView {
     let nameField = NSTextField(labelWithString: "")
     private let selected: Bool
 
-    init(name: String, visible: Bool, selected: Bool, opacity: Double) {
+    init(name: String, visible: Bool, selected: Bool, opacity: Double, locked: Bool = false, alphaLock: Bool = false) {
         self.selected = selected
         super.init(frame: .zero)
         wantsLayer = true
@@ -26,7 +27,11 @@ private final class LayerRowView: NSView {
         eye.toolTip = visible ? "Hide layer" : "Show layer"
         eye.translatesAutoresizingMaskIntoConstraints = false
 
-        nameField.stringValue = opacity < 1 ? "\(name)   \(Int((opacity * 100).rounded()))%" : name
+        var label = name
+        if locked { label += "  \u{1F512}" }
+        if alphaLock { label += "  \u{03B1}" }
+        if opacity < 1 { label += "   \(Int((opacity * 100).rounded()))%" }
+        nameField.stringValue = label
         nameField.font = NSFont.systemFont(ofSize: Tokens.TypeSize.body, weight: selected ? .semibold : .regular)
         nameField.textColor = visible ? Tokens.NS.text : Tokens.NS.textMuted
         nameField.lineBreakMode = .byTruncatingTail
@@ -120,6 +125,12 @@ final class InspectorView: NSView, NSTextFieldDelegate {
     private let deleteButton = NSButton()
     private let upButton = NSButton()
     private let downButton = NSButton()
+    private let duplicateButton = NSButton()
+    private let mergeButton = NSButton(title: "Merge Down", target: nil, action: nil)
+    private let clearButton = NSButton(title: "Clear", target: nil, action: nil)
+    private let lockCheck = NSButton(checkboxWithTitle: "Lock", target: nil, action: nil)
+    private let alphaCheck = NSButton(checkboxWithTitle: "Alpha lock", target: nil, action: nil)
+    private let blendPopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private static let minSize = 1.0
     private static let maxSize = 500.0
@@ -248,9 +259,44 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         iconButton(deleteButton, symbol: "trash", label: "Delete layer", action: #selector(deleteLayer))
         iconButton(upButton, symbol: "arrow.up", label: "Move layer up", action: #selector(moveLayerUp))
         iconButton(downButton, symbol: "arrow.down", label: "Move layer down", action: #selector(moveLayerDown))
-        let layerButtons = NSStackView(views: [addButton, deleteButton, upButton, downButton])
+        iconButton(duplicateButton, symbol: "plus.square.on.square", label: "Duplicate layer", action: #selector(duplicateLayer))
+        let layerButtons = NSStackView(views: [addButton, duplicateButton, deleteButton, upButton, downButton])
         layerButtons.orientation = .horizontal
         layerButtons.spacing = Tokens.Space.s2
+
+        for b in [mergeButton, clearButton] {
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.target = self
+        }
+        mergeButton.action = #selector(mergeDown)
+        clearButton.action = #selector(clearLayerPressed)
+        mergeButton.toolTip = "Mix this layer into the one below"
+        clearButton.toolTip = "Erase everything on this layer"
+        let layerActions = NSStackView(views: [mergeButton, clearButton])
+        layerActions.orientation = .horizontal
+        layerActions.spacing = Tokens.Space.s2
+
+        lockCheck.target = self
+        lockCheck.action = #selector(lockToggled)
+        alphaCheck.target = self
+        alphaCheck.action = #selector(alphaLockToggled)
+        alphaCheck.toolTip = "Paint only where the layer already has colour"
+        let lockRow = NSStackView(views: [lockCheck, alphaCheck])
+        lockRow.orientation = .horizontal
+        lockRow.spacing = Tokens.Space.s4
+
+        blendPopup.addItems(withTitles: BlendMode.allCases.map { $0.displayName })
+        blendPopup.target = self
+        blendPopup.action = #selector(blendChanged)
+        blendPopup.setAccessibilityLabel("Blend mode")
+        let blendLabel = NSTextField(labelWithString: "Blend")
+        blendLabel.font = NSFont.systemFont(ofSize: Tokens.TypeSize.label, weight: .medium)
+        blendLabel.textColor = Tokens.NS.text
+        let blendRow = NSStackView(views: [blendLabel, blendPopup])
+        blendRow.orientation = .horizontal
+        blendRow.spacing = Tokens.Space.s3
+        blendRow.alignment = .centerY
 
         let layerOpacityRow = sliderRow(title: "Opacity", slider: layerOpacitySlider, value: layerOpacityValue)
 
@@ -274,7 +320,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         var views: [NSView] = [header("Tool"), toolRow, header("Brush")]
         views += brushRows
         views += [header("Colour"), sbView, hueBar, hexRow, recentRow,
-                  header("Layers"), layerButtons, layerList, layerOpacityRow]
+                  header("Layers"), layerButtons, layerActions, layerList, layerOpacityRow, blendRow, lockRow]
 
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
@@ -403,7 +449,8 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         for index in document.layers.indices.reversed() {
             let layer = document.layers[index]
             let row = LayerRowView(name: layer.info.name, visible: layer.info.visible,
-                                   selected: index == document.activeIndex, opacity: layer.info.opacity)
+                                   selected: index == document.activeIndex, opacity: layer.info.opacity,
+                                   locked: layer.info.locked, alphaLock: layer.info.alphaLock)
             row.onSelect = { [weak self] in self?.document.selectLayer(index) }
             row.onToggleVisible = { [weak self] in self?.document.setLayerVisible(index, !layer.info.visible) }
             row.onRename = { [weak self] name in self?.document.renameLayer(index, to: name) }
@@ -414,9 +461,28 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         let o = document.activeLayer.info.opacity
         layerOpacitySlider.doubleValue = o
         layerOpacityValue.stringValue = "\(Int((o * 100).rounded()))%"
+        let active = document.activeLayer.info
+        lockCheck.state = active.locked ? .on : .off
+        alphaCheck.state = active.alphaLock ? .on : .off
+        if let i = BlendMode.allCases.firstIndex(of: BlendMode(name: active.blendMode)) { blendPopup.selectItem(at: i) }
+        addButton.isEnabled = document.canAddLayer
+        duplicateButton.isEnabled = document.canAddLayer
+        mergeButton.isEnabled = document.canMergeDown
+        clearButton.isEnabled = document.canPaint
         deleteButton.isEnabled = document.canDeleteLayer
         upButton.isEnabled = document.canMoveActiveLayerUp
         downButton.isEnabled = document.canMoveActiveLayerDown
+    }
+
+    @objc private func duplicateLayer() { document.duplicateActiveLayer() }
+    @objc private func mergeDown() { document.mergeActiveLayerDown() }
+    @objc private func clearLayerPressed() { document.clearActiveLayer() }
+    @objc private func lockToggled() { document.setLayerLocked(document.activeIndex, lockCheck.state == .on) }
+    @objc private func alphaLockToggled() { document.setLayerAlphaLock(document.activeIndex, alphaCheck.state == .on) }
+    @objc private func blendChanged() {
+        let i = blendPopup.indexOfSelectedItem
+        guard i >= 0, i < BlendMode.allCases.count else { return }
+        document.setLayerBlend(document.activeIndex, BlendMode.allCases[i])
     }
 
     @objc private func toolPressed(_ sender: NSButton) {

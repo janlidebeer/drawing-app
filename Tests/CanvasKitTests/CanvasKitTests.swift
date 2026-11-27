@@ -330,3 +330,116 @@ final class FloodFillTests: XCTestCase {
         XCTAssertEqual(s.pixel(x: 100, y: 100).r, 255)
     }
 }
+
+
+final class BlendModeTests: XCTestCase {
+    private let white: Compositing.Pixel = (255, 255, 255, 255)
+
+    private func flat(bottom: Compositing.Pixel, top: Compositing.Pixel, mode: BlendMode) -> Compositing.Pixel {
+        let b = TileStore(width: 4, height: 4)
+        let t = TileStore(width: 4, height: 4)
+        b.setPixel(x: 1, y: 1, r: bottom.0, g: bottom.1, b: bottom.2, a: bottom.3)
+        t.setPixel(x: 1, y: 1, r: top.0, g: top.1, b: top.2, a: top.3)
+        let out = Compositing.flatten(layers: [CompositeLayer(store: b), CompositeLayer(store: t, blend: mode)],
+                                      background: white, rect: IntRect(x0: 1, y0: 1, x1: 2, y1: 2))
+        return (out[0], out[1], out[2], out[3])
+    }
+
+    private func assertPixel(_ p: Compositing.Pixel, _ r: Int, _ g: Int, _ b: Int, _ a: Int,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(Int(p.0), r, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(Int(p.1), g, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(Int(p.2), b, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(Int(p.3), a, accuracy: 1, file: file, line: line)
+    }
+
+    func testMultiplyDarkens() {
+        assertPixel(flat(bottom: (200, 100, 50, 255), top: (128, 128, 128, 255), mode: .multiply), 100, 50, 25, 255)
+    }
+
+    func testScreenLightens() {
+        assertPixel(flat(bottom: (100, 100, 100, 255), top: (100, 100, 100, 255), mode: .screen), 161, 161, 161, 255)
+    }
+
+    func testDarkenAndLightenPickPerChannel() {
+        assertPixel(flat(bottom: (10, 200, 30, 255), top: (50, 100, 90, 255), mode: .darken), 10, 100, 30, 255)
+        assertPixel(flat(bottom: (10, 200, 30, 255), top: (50, 100, 90, 255), mode: .lighten), 50, 200, 90, 255)
+    }
+
+    func testDifferenceOfEqualColoursIsBlack() {
+        assertPixel(flat(bottom: (90, 140, 200, 255), top: (90, 140, 200, 255), mode: .difference), 0, 0, 0, 255)
+    }
+
+    func testAddClipsAtWhite() {
+        assertPixel(flat(bottom: (200, 100, 0, 255), top: (100, 100, 100, 255), mode: .add), 255, 200, 100, 255)
+    }
+
+    func testNormalIsUnchangedByTheBlendCode() {
+        assertPixel(flat(bottom: (200, 100, 50, 255), top: (1, 2, 3, 255), mode: .normal), 1, 2, 3, 255)
+    }
+
+    func testBlendOverNothingJustShowsTheSource() {
+        let src: Compositing.Pixel = (10, 20, 30, 40)
+        let out = Compositing.blendPixel(src: src, dst: (0, 0, 0, 0), mode: .multiply)
+        XCTAssertEqual([out.0, out.1, out.2, out.3], [10, 20, 30, 40])
+    }
+
+    func testBlendedResultIsAlwaysValidPremultiplied() {
+        for mode in BlendMode.allCases {
+            for s in stride(from: 1, through: 255, by: 37) {
+                for d in stride(from: 1, through: 255, by: 41) {
+                    let p = Compositing.blendPixel(src: (UInt8(s / 2), UInt8(s / 3), UInt8(s / 4), UInt8(s)),
+                                                   dst: (UInt8(d / 2), UInt8(d / 5), UInt8(d / 3), UInt8(d)), mode: mode)
+                    XCTAssertLessThanOrEqual(p.0, p.3, "\(mode)")
+                    XCTAssertLessThanOrEqual(p.1, p.3, "\(mode)")
+                    XCTAssertLessThanOrEqual(p.2, p.3, "\(mode)")
+                }
+            }
+        }
+    }
+
+    func testUnknownModeNameReadsAsNormal() {
+        XCTAssertEqual(BlendMode(name: "stainedGlass"), .normal)
+        XCTAssertEqual(BlendMode(name: "multiply"), .multiply)
+        for m in BlendMode.allCases { XCTAssertEqual(BlendMode(name: m.rawValue), m) }
+    }
+
+    func testMergeNormalAtHalfOpacityOntoWhite() {
+        let top = TileStore(width: 300, height: 300)
+        let base = TileStore(width: 300, height: 300)
+        top.setPixel(x: 5, y: 5, r: 255, g: 0, b: 0, a: 255)
+        base.setPixel(x: 5, y: 5, r: 255, g: 255, b: 255, a: 255)
+        let before = Compositing.merge(top: top, opacity: 0.5, blend: .normal, into: base)
+        XCTAssertEqual(before.count, 1)
+        let p = base.pixel(x: 5, y: 5)
+        XCTAssertEqual(Int(p.r), 255, accuracy: 1)
+        XCTAssertEqual(Int(p.g), 127, accuracy: 1)
+        XCTAssertEqual(Int(p.a), 255)
+    }
+
+    func testMergeOfAHiddenLayerChangesNothingAndUndoRestores() {
+        let top = TileStore(width: 300, height: 300)
+        let base = TileStore(width: 300, height: 300)
+        top.setPixel(x: 5, y: 5, r: 255, g: 0, b: 0, a: 255)
+        XCTAssertTrue(Compositing.merge(top: top, opacity: 0, blend: .normal, into: base).isEmpty)
+        XCTAssertTrue(base.tiles.isEmpty)
+
+        let history = UndoHistory()
+        history.record(before: Compositing.merge(top: top, opacity: 1, blend: .multiply, into: base))
+        XCTAssertEqual(base.pixel(x: 5, y: 5).a, 255)
+        history.undo(on: base)
+        XCTAssertTrue(base.tiles.isEmpty)
+    }
+
+    func testFloodFillWithAlphaLockKeepsTransparency() {
+        let s = TileStore(width: 64, height: 64)
+        for y in 0..<10 { for x in 0..<10 { s.setPixel(x: x, y: y, r: 255, g: 0, b: 0, a: 255) } }
+        s.setPixel(x: 20, y: 20, r: 100, g: 0, b: 0, a: 100)
+        let r = FloodFill.fill(layer: s, x: 5, y: 5, color: (0, 0, 255), tolerance: 0, alphaLock: true)
+        XCTAssertNotNil(r)
+        let inside = s.pixel(x: 5, y: 5)
+        XCTAssertEqual([inside.r, inside.g, inside.b, inside.a], [0, 0, 255, 255])
+        XCTAssertEqual(s.pixel(x: 30, y: 30).a, 0)
+        XCTAssertEqual(s.pixel(x: 20, y: 20).r, 100)   // a different region: untouched
+    }
+}

@@ -23,10 +23,12 @@ public struct BrushSettings: Equatable {
     /// 0...1. StreamLine: how strongly the pointer path is smoothed. 0 = off.
     public var smoothing: Double
     public var pressureCurve: PressureCurve
+    /// Only change pixels that already have colour, and keep their transparency.
+    public var alphaLock: Bool
 
     public init(kind: BrushKind = .paint, size: Double = 12, hardness: Double = 0.85, spacing: Double = 0.1,
                 opacity: Double = 1, minScale: Double = 0.2, smoothing: Double = 0.2,
-                pressureCurve: PressureCurve = .linear) {
+                pressureCurve: PressureCurve = .linear, alphaLock: Bool = false) {
         self.kind = kind
         self.size = size
         self.hardness = hardness
@@ -35,6 +37,7 @@ public struct BrushSettings: Equatable {
         self.minScale = minScale
         self.smoothing = smoothing
         self.pressureCurve = pressureCurve
+        self.alphaLock = alphaLock
     }
 
     /// Stamp radius for a pressure. Never below half a pixel.

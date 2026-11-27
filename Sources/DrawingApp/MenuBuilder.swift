@@ -94,6 +94,13 @@ enum MenuBuilder {
     private static func layerMenu() -> NSMenu {
         let m = NSMenu(title: "Layer")
         m.addItem(item("New Layer", Selector(("newLayer:")), "n", [.command, .shift]))
+        m.addItem(item("Duplicate Layer", Selector(("duplicateLayer:")), "j"))
+        m.addItem(item("Merge Down", Selector(("mergeLayerDown:")), "e"))
+        m.addItem(item("Clear Layer", Selector(("clearLayer:")), ""))
+        m.addItem(.separator())
+        m.addItem(item("Lock Layer", Selector(("toggleLayerLock:")), ""))
+        m.addItem(item("Alpha Lock", Selector(("toggleAlphaLock:")), ""))
+        m.addItem(.separator())
         m.addItem(item("Delete Layer", Selector(("removeLayer:")), ""))
         return m
     }

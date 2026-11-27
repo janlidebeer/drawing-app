@@ -46,13 +46,18 @@ public struct Manifest: Codable, Equatable {
         public var visible: Bool
         public var opacity: Double
         public var blendMode: String
+        /// Painting, filling, clearing and merging onto this layer are refused.
+        public var locked: Bool
+        /// Painting only changes pixels that already have colour, and keeps their transparency.
+        public var alphaLock: Bool
         /// Counts saves that wrote tiles. Every tile file is named with the generation it was written in.
         public var generation: Int
         /// "x_y" -> the generation of the file that holds the tile's current pixels.
         public var tiles: [String: Int]
 
         public init(id: String, name: String, visible: Bool = true, opacity: Double = 1,
-                    blendMode: String = "normal", generation: Int = 0, tiles: [String: Int] = [:]) {
+                    blendMode: String = "normal", generation: Int = 0, tiles: [String: Int] = [:],
+                    locked: Bool = false, alphaLock: Bool = false) {
             self.id = id
             self.name = name
             self.visible = visible
@@ -60,6 +65,26 @@ public struct Manifest: Codable, Equatable {
             self.blendMode = blendMode
             self.generation = generation
             self.tiles = tiles
+            self.locked = locked
+            self.alphaLock = alphaLock
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, visible, opacity, blendMode, generation, tiles, locked, alphaLock
+        }
+
+        /// Files saved before locks existed have no `locked` or `alphaLock`; they open as unlocked.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            name = try c.decode(String.self, forKey: .name)
+            visible = try c.decode(Bool.self, forKey: .visible)
+            opacity = try c.decode(Double.self, forKey: .opacity)
+            blendMode = try c.decode(String.self, forKey: .blendMode)
+            generation = try c.decode(Int.self, forKey: .generation)
+            tiles = try c.decode([String: Int].self, forKey: .tiles)
+            locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+            alphaLock = try c.decodeIfPresent(Bool.self, forKey: .alphaLock) ?? false
         }
     }
 

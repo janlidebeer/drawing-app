@@ -114,6 +114,7 @@ public final class StrokeEngine {
         let erase = settings.kind == .erase
         let src: [Double] = [Double(color.r), Double(color.g), Double(color.b), 255]
         let opacity = settings.opacity
+        let alphaLock = settings.alphaLock
 
         for key in layer.tileKeys(covering: area) {
             if snapshots[key] == nil {
@@ -142,6 +143,18 @@ public final class StrokeEngine {
 
                             let aa = Double(c1) * opacity
                             let o = li * 4
+                            if alphaLock {
+                                // Keep each pixel's own transparency; only its colour changes.
+                                let ba = baseTile.isEmpty ? 0.0 : Double(baseTile[o + 3])
+                                if ba == 0 || erase { continue }
+                                for ch in 0..<3 {
+                                    let base = Double(baseTile[o + ch])
+                                    let v = base * (1 - aa) + src[ch] * ba / 255 * aa
+                                    pixels[o + ch] = UInt8(min(255, max(0, Int(v + 0.5))))
+                                }
+                                touched = touched.union(IntRect(x0: x, y0: y, x1: x + 1, y1: y + 1))
+                                continue
+                            }
                             for ch in 0..<4 {
                                 let base = baseTile.isEmpty ? 0.0 : Double(baseTile[o + ch])
                                 let v = erase ? base * (1 - aa) : base * (1 - aa) + src[ch] * aa

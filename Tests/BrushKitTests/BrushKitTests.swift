@@ -252,3 +252,53 @@ final class SmudgeEngineTests: XCTestCase {
         XCTAssertEqual(s.snapshot(), before)
     }
 }
+
+
+final class AlphaLockTests: XCTestCase {
+    func testPaintOnlyColoursPixelsThatAlreadyHaveColourAndKeepsTheirAlpha() {
+        let s = TileStore(width: 128, height: 128)
+        for y in 50..<60 { for x in 50..<60 { s.setPixel(x: x, y: y, r: 255, g: 0, b: 0, a: 255) } }
+        s.setPixel(x: 52, y: 52, r: 128, g: 0, b: 0, a: 128)
+        let settings = BrushSettings(kind: .paint, size: 30, hardness: 1, spacing: 0.1, opacity: 1,
+                                     minScale: 1, smoothing: 0, alphaLock: true)
+        let e = StrokeEngine(layer: s, settings: settings, color: PaintColor(r: 0, g: 0, b: 255))
+        e.begin(x: 55, y: 55, pressure: 1)
+        e.append(x: 56, y: 55, pressure: 1)
+        e.end(history: nil)
+
+        let solid = s.pixel(x: 55, y: 55)
+        XCTAssertEqual([solid.r, solid.g, solid.b, solid.a], [0, 0, 255, 255])
+        let faint = s.pixel(x: 52, y: 52)
+        XCTAssertEqual(faint.a, 128)
+        XCTAssertEqual(faint.r, 0)
+        XCTAssertEqual(Int(faint.b), 128, accuracy: 1)
+        XCTAssertEqual(s.pixel(x: 65, y: 55).a, 0)
+        XCTAssertEqual(s.pixel(x: 45, y: 55).a, 0)
+    }
+
+    func testEraseDoesNothingUnderAlphaLock() {
+        let s = TileStore(width: 128, height: 128)
+        s.setPixel(x: 55, y: 55, r: 255, g: 0, b: 0, a: 255)
+        let settings = BrushSettings(kind: .erase, size: 30, hardness: 1, spacing: 0.1, opacity: 1,
+                                     minScale: 1, smoothing: 0, alphaLock: true)
+        let e = StrokeEngine(layer: s, settings: settings, color: PaintColor(r: 0, g: 0, b: 0))
+        e.begin(x: 55, y: 55, pressure: 1)
+        e.end(history: nil)
+        XCTAssertEqual(s.pixel(x: 55, y: 55).a, 255)
+    }
+
+    func testSmudgeUnderAlphaLockKeepsAlphaAndStaysInsideTheShape() {
+        let s = TileStore(width: 200, height: 100)
+        for y in 40..<60 { for x in 20..<100 { s.setPixel(x: x, y: y, r: 255, g: 0, b: 0, a: 255) } }
+        for y in 40..<60 { for x in 100..<180 { s.setPixel(x: x, y: y, r: 0, g: 0, b: 255, a: 255) } }
+        let settings = BrushSettings(kind: .smudge, size: 30, hardness: 0.5, spacing: 0.1, opacity: 1,
+                                     minScale: 1, smoothing: 0, alphaLock: true)
+        let e = SmudgeEngine(layer: s, settings: settings)
+        e.begin(x: 80, y: 50, pressure: 1)
+        for x in stride(from: 85.0, through: 140.0, by: 5.0) { e.append(x: x, y: 50, pressure: 1) }
+        e.end(history: nil)
+        XCTAssertEqual(s.pixel(x: 120, y: 50).a, 255)
+        XCTAssertGreaterThan(s.pixel(x: 120, y: 50).r, 0)     // red was dragged into the blue
+        XCTAssertEqual(s.pixel(x: 120, y: 20).a, 0)           // nothing leaked outside the shape
+    }
+}

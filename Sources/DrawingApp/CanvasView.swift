@@ -163,6 +163,10 @@ final class CanvasView: MTKView {
         default:
             break
         }
+        guard document.canPaint else {
+            NSSound.beep()   // the layer is hidden or locked
+            return
+        }
         strokeActive = true
         let p0 = pressure(of: event, at: p)
         ringPressure = p0
@@ -259,6 +263,15 @@ final class CanvasView: MTKView {
 
     @objc func newLayer(_ sender: Any?) { document.addLayer() }
     @objc func removeLayer(_ sender: Any?) { document.deleteActiveLayer() }
+    @objc func duplicateLayer(_ sender: Any?) { document.duplicateActiveLayer() }
+    @objc func mergeLayerDown(_ sender: Any?) { document.mergeActiveLayerDown() }
+    @objc func clearLayer(_ sender: Any?) { document.clearActiveLayer() }
+    @objc func toggleLayerLock(_ sender: Any?) {
+        document.setLayerLocked(document.activeIndex, !document.activeLayer.info.locked)
+    }
+    @objc func toggleAlphaLock(_ sender: Any?) {
+        document.setLayerAlphaLock(document.activeIndex, !document.activeLayer.info.alphaLock)
+    }
 
     @objc func zoomIn(_ sender: Any?) { zoomAtCentre(1.25) }
     @objc func zoomOut(_ sender: Any?) { zoomAtCentre(0.8) }
@@ -325,7 +338,11 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(selectEyedropper(_:)): item.state = document.tool == .eyedropper ? .on : .off; return true
         case #selector(selectFill(_:)): item.state = document.tool == .fill ? .on : .off; return true
         case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive
-        case #selector(newLayer(_:)): return !strokeActive
+        case #selector(newLayer(_:)), #selector(duplicateLayer(_:)): return document.canAddLayer && !strokeActive
+        case #selector(mergeLayerDown(_:)): return document.canMergeDown && !strokeActive
+        case #selector(clearLayer(_:)): return document.canPaint && !strokeActive
+        case #selector(toggleLayerLock(_:)): item.state = document.activeLayer.info.locked ? .on : .off; return !strokeActive
+        case #selector(toggleAlphaLock(_:)): item.state = document.activeLayer.info.alphaLock ? .on : .off; return !strokeActive
         default: return true
         }
     }
