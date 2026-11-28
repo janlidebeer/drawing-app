@@ -113,3 +113,39 @@ public struct SelectionMask: Equatable {
         return SelectionMask(width: width, height: height, data: out)
     }
 }
+
+/// A selection cropped to its bounds, for keeping in undo history without a full canvas-sized array each time.
+public struct CompactSelection: Equatable {
+    public let width: Int
+    public let height: Int
+    public let rect: IntRect
+    public let data: [UInt8]
+
+    public init(_ mask: SelectionMask) {
+        width = mask.width
+        height = mask.height
+        let b = mask.bounds
+        rect = b
+        var out: [UInt8] = []
+        if !b.isEmpty {
+            out.reserveCapacity(b.width * b.height)
+            for y in b.y0..<b.y1 {
+                let row = y * mask.width
+                out.append(contentsOf: mask.data[(row + b.x0)..<(row + b.x1)])
+            }
+        }
+        data = out
+    }
+
+    public func expanded() -> SelectionMask {
+        var full = [UInt8](repeating: 0, count: width * height)
+        if !rect.isEmpty {
+            for y in 0..<rect.height {
+                let src = y * rect.width
+                let dst = (rect.y0 + y) * width + rect.x0
+                full.replaceSubrange(dst..<(dst + rect.width), with: data[src..<(src + rect.width)])
+            }
+        }
+        return SelectionMask(width: width, height: height, data: full)
+    }
+}

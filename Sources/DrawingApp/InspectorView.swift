@@ -109,6 +109,7 @@ final class InspectorView: NSView, NSTextFieldDelegate {
         (.paint, "paintbrush.pointed"), (.erase, "eraser"), (.smudge, "hand.point.up.left"),
         (.eyedropper, "eyedropper"), (.fill, "drop"),
         (.selectRect, "rectangle.dashed"), (.selectEllipse, "circle.dashed"),
+        (.move, "arrow.up.and.down.and.arrow.left.and.right"),
     ]
     private let pressureCheck = NSButton(checkboxWithTitle: "Pressure changes size", target: nil, action: nil)
 

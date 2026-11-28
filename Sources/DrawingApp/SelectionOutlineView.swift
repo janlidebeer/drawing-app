@@ -7,21 +7,31 @@ final class SelectionOutlineView: NSView {
     private var viewport = Viewport(viewSize: Vec2(1, 1))
     private var segments: [OutlineSegment] = []
     private var preview: (a: Vec2, b: Vec2, ellipse: Bool)?
+    /// How far the outline is shifted while the selected pixels are being moved, in canvas pixels.
+    private var offset = Vec2(0, 0)
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
 
-    func update(viewport: Viewport, segments: [OutlineSegment], preview: (a: Vec2, b: Vec2, ellipse: Bool)?) {
+    func update(viewport: Viewport, segments: [OutlineSegment], preview: (a: Vec2, b: Vec2, ellipse: Bool)?,
+                offset: Vec2 = Vec2(0, 0)) {
         self.viewport = viewport
+        self.offset = offset
         self.segments = segments
         self.preview = preview
         needsDisplay = true
     }
 
-    private func point(_ x: Double, _ y: Double) -> NSPoint {
-        let v = viewport.canvasToView(Vec2(x, y))
+    /// Where a canvas point (plus the move offset) appears in the view. The canvas itself is drawn with the same
+    /// viewport, so the outline and the pixels stay together at any zoom and rotation.
+    static func viewPoint(x: Double, y: Double, offset: Vec2, viewport: Viewport) -> NSPoint {
+        let v = viewport.canvasToView(Vec2(x + offset.x, y + offset.y))
         return NSPoint(x: v.x, y: v.y)
+    }
+
+    private func point(_ x: Double, _ y: Double) -> NSPoint {
+        Self.viewPoint(x: x, y: y, offset: offset, viewport: viewport)
     }
 
     override func draw(_ dirtyRect: NSRect) {

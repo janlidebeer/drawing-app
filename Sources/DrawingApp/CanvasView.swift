@@ -18,6 +18,9 @@ final class CanvasView: MTKView {
     private var sampling = false
     /// True while a selection is being dragged out.
     private var selecting = false
+    /// True while selected pixels are being dragged, and the canvas point where the drag started.
+    private var moving = false
+    private var moveAnchor = Vec2(0, 0)
     private var outlineVersion = -1
     private var outlineSegments: [OutlineSegment] = []
     private var hasFitted = false
@@ -123,7 +126,8 @@ final class CanvasView: MTKView {
         outline.frame = bounds
         var preview: (a: Vec2, b: Vec2, ellipse: Bool)?
         if let d = document.selectionDrag { preview = (d.start, d.current, d.ellipse) }
-        outline.update(viewport: viewport, segments: outlineSegments, preview: preview)
+        let shift = document.moveOffset.map { Vec2(Double($0.dx), Double($0.dy)) } ?? Vec2(0, 0)
+        outline.update(viewport: viewport, segments: outlineSegments, preview: preview, offset: shift)
     }
 
     /// Called when the selection was set, changed, cleared or is being dragged out.
@@ -154,7 +158,7 @@ final class CanvasView: MTKView {
 
     /// Holding Option turns any tool into the eyedropper for one click (the "modify" key, recon src 3 5).
     private func effectiveTool(for event: NSEvent) -> Tool {
-        if document.tool.isSelection { return document.tool }   // there Option means subtract
+        if document.tool.isSelection || document.tool == .move { return document.tool }   // there Option means subtract
         return event.modifierFlags.contains(.option) ? .eyedropper : document.tool
     }
 
@@ -183,6 +187,19 @@ final class CanvasView: MTKView {
             }
             reportPointer(p, pressure: nil)
             return
+        case .move:
+            guard document.canPaint else {
+                NSSound.beep()   // the layer is hidden or locked
+                return
+            }
+            guard document.beginMove() else {
+                NSSound.beep()   // nothing selected has any colour
+                return
+            }
+            moving = true
+            moveAnchor = c
+            reportMove(dx: 0, dy: 0)
+            return
         case .selectRect, .selectEllipse:
             // Shift adds to the selection, Option takes away from it, no key replaces it.
             let mode: SelectionCombine = event.modifierFlags.contains(.option) ? .subtract
@@ -209,6 +226,14 @@ final class CanvasView: MTKView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if moving {
+            let c = viewport.viewToCanvas(point(of: event))
+            let dx = Int((c.x - moveAnchor.x).rounded()), dy = Int((c.y - moveAnchor.y).rounded())
+            if let dirty = document.updateMove(dx: dx, dy: dy) { renderer.upload(dirty) }
+            redraw()
+            reportMove(dx: dx, dy: dy)
+            return
+        }
         if selecting {
             document.updateSelectionDrag(to: viewport.viewToCanvas(point(of: event)))
             reportSelectionDrag()
@@ -233,6 +258,13 @@ final class CanvasView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if moving {
+            moving = false
+            if document.endMove() { onEdited?() }
+            redraw()
+            reportView()
+            return
+        }
         if selecting {
             selecting = false
             document.endSelectionDrag(clickRadius: 3 / viewport.zoom)
@@ -249,6 +281,13 @@ final class CanvasView: MTKView {
 
     /// Escape while dragging out a selection cancels it and keeps the selection that was there.
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, moving {
+            moving = false
+            if let area = document.cancelMove() { renderer.upload(area) }
+            redraw()
+            reportView()
+            return
+        }
         if event.keyCode == 53, selecting {
             selecting = false
             document.cancelSelectionDrag()
@@ -301,14 +340,14 @@ final class CanvasView: MTKView {
     // MARK: menu actions (reached through the responder chain)
 
     @objc func undo(_ sender: Any?) {
-        guard !strokeActive, let rect = document.undo() else { return }
+        guard !strokeActive, !moving, let rect = document.undo() else { return }
         renderer.upload(rect)
         redraw()
         onEdited?()
     }
 
     @objc func redo(_ sender: Any?) {
-        guard !strokeActive, let rect = document.redo() else { return }
+        guard !strokeActive, !moving, let rect = document.redo() else { return }
         renderer.upload(rect)
         redraw()
         onEdited?()
@@ -355,6 +394,7 @@ final class CanvasView: MTKView {
     @objc func selectFill(_ sender: Any?) { document.tool = .fill; reportView() }
     @objc func selectRectangleTool(_ sender: Any?) { document.tool = .selectRect; reportView() }
     @objc func selectEllipseTool(_ sender: Any?) { document.tool = .selectEllipse; reportView() }
+    @objc func selectMoveTool(_ sender: Any?) { document.tool = .move; reportView() }
     @objc func swapColors(_ sender: Any?) { document.swapColors() }
 
     /// [ and ] change the size by 5 percent, as in the shortcut list (recon, src 5).
@@ -373,6 +413,10 @@ final class CanvasView: MTKView {
         let zoomPercent = Int((viewport.zoom * 100).rounded())
         let tool = document.tool.label
         onStatus?("\(tool)   size \(Int(document.brushSize.rounded())) px   zoom \(zoomPercent)%")
+    }
+
+    private func reportMove(dx: Int, dy: Int) {
+        onStatus?("Move   x \(dx >= 0 ? "+" : "")\(dx)   y \(dy >= 0 ? "+" : "")\(dy) px   Esc cancels")
     }
 
     private func reportSelectionDrag() {
@@ -395,8 +439,8 @@ final class CanvasView: MTKView {
 extension CanvasView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(undo(_:)): return document.canUndo && !strokeActive
-        case #selector(redo(_:)): return document.canRedo && !strokeActive
+        case #selector(undo(_:)): return document.canUndo && !strokeActive && !moving
+        case #selector(redo(_:)): return document.canRedo && !strokeActive && !moving
         case #selector(selectPaint(_:)): item.state = document.tool == .paint ? .on : .off; return true
         case #selector(selectErase(_:)): item.state = document.tool == .erase ? .on : .off; return true
         case #selector(selectSmudge(_:)): item.state = document.tool == .smudge ? .on : .off; return true
@@ -404,6 +448,7 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(selectFill(_:)): item.state = document.tool == .fill ? .on : .off; return true
         case #selector(selectRectangleTool(_:)): item.state = document.tool == .selectRect ? .on : .off; return true
         case #selector(selectEllipseTool(_:)): item.state = document.tool == .selectEllipse ? .on : .off; return true
+        case #selector(selectMoveTool(_:)): item.state = document.tool == .move ? .on : .off; return true
         case #selector(selectEverything(_:)), #selector(invertSelection(_:)): return !strokeActive
         case #selector(clearSelection(_:)): return document.hasSelection && !strokeActive
         case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive

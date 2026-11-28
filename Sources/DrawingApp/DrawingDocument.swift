@@ -11,6 +11,7 @@ enum Tool {
     case fill
     case selectRect
     case selectEllipse
+    case move
 
     var label: String {
         switch self {
@@ -21,6 +22,7 @@ enum Tool {
         case .fill: return "Fill"
         case .selectRect: return "Rectangle Select"
         case .selectEllipse: return "Ellipse Select"
+        case .move: return "Move"
         }
     }
 
@@ -106,10 +108,12 @@ private indirect enum UndoEntry {
     case pixels(DocumentLayer)
     case stack(before: StackState, after: StackState)
     case group([UndoEntry])
+    /// Selected pixels were moved. Undo also puts the selection back where it was.
+    case moved(DocumentLayer, before: CompactSelection?, after: CompactSelection?)
 
     var changesStack: Bool {
         switch self {
-        case .pixels: return false
+        case .pixels, .moved: return false
         case .stack: return true
         case .group(let items): return items.contains { $0.changesStack }
         }
@@ -333,6 +337,68 @@ final class DrawingDocument {
         onSelectionChanged?()
     }
 
+    // MARK: moving the selected pixels. Offsets are whole canvas pixels from where the drag started.
+
+    private var move: FloatingMove?
+    private var moveLayer: DocumentLayer?
+    private var moveSelectionBefore: SelectionMask?
+
+    var isMoving: Bool { move != nil }
+
+    /// How far the lifted pixels are from where they started; nil when not moving. The outline is drawn this far off.
+    var moveOffset: (dx: Int, dy: Int)? { move?.offset }
+
+    /// Lift the selected pixels of the active layer (the whole layer if nothing is selected).
+    /// False when the layer is hidden or locked, or holds nothing in the selection.
+    @discardableResult
+    func beginMove() -> Bool {
+        guard canPaint, move == nil else { return false }
+        let layer = activeLayer
+        guard let m = FloatingMove(layer: layer.store, mask: selection) else { return false }
+        move = m
+        moveLayer = layer
+        moveSelectionBefore = selection
+        return true
+    }
+
+    /// Returns the canvas area that changed, to redraw.
+    @discardableResult
+    func updateMove(dx: Int, dy: Int) -> IntRect? { move?.move(dx: dx, dy: dy) }
+
+    /// Finish the move as one undo step. The selection goes with the pixels. False if nothing changed.
+    @discardableResult
+    func endMove() -> Bool {
+        guard let m = move, let layer = moveLayer else { return false }
+        let off = m.offset
+        let before = moveSelectionBefore
+        move = nil
+        moveLayer = nil
+        moveSelectionBefore = nil
+        let touched = m.end(history: layer.history)
+        if touched.isEmpty {
+            onSelectionChanged?()
+            return false
+        }
+        layer.dirty.formUnion(touched)
+        let after = before?.translated(dx: off.dx, dy: off.dy)
+        setSelection(after)
+        commit(.moved(layer, before: before.map { CompactSelection($0) }, after: after.map { CompactSelection($0) }))
+        onSelectionChanged?()
+        return true
+    }
+
+    /// Abandon the move; the layer and the selection stay as they were. Returns the area to redraw.
+    @discardableResult
+    func cancelMove() -> IntRect? {
+        guard let m = move else { return nil }
+        move = nil
+        moveLayer = nil
+        moveSelectionBefore = nil
+        let area = m.cancel()
+        onSelectionChanged?()
+        return area
+    }
+
     // MARK: fill, eyedropper, swap colours
 
     /// Fills the area around a canvas pixel on the active layer. Returns the changed area, or nil if nothing changed.
@@ -413,6 +479,11 @@ final class DrawingDocument {
         case .pixels(let layer):
             guard let keys = undoing ? layer.history.undo(on: layer.store) : layer.history.redo(on: layer.store) else { return nil }
             layer.dirty.formUnion(keys)
+            return keys.reduce(none) { $0.union(layer.store.rect(of: $1)) }
+        case .moved(let layer, let before, let after):
+            guard let keys = undoing ? layer.history.undo(on: layer.store) : layer.history.redo(on: layer.store) else { return nil }
+            layer.dirty.formUnion(keys)
+            if before != nil || after != nil { setSelection((undoing ? before : after)?.expanded()) }
             return keys.reduce(none) { $0.union(layer.store.rect(of: $1)) }
         case .stack(let before, let after):
             restore(undoing ? before : after)

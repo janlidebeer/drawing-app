@@ -94,6 +94,7 @@ enum MenuBuilder {
         m.addItem(item("Fill", Selector(("selectFill:")), "g", []))
         m.addItem(item("Rectangle Select", Selector(("selectRectangleTool:")), "m", []))
         m.addItem(item("Ellipse Select", Selector(("selectEllipseTool:")), "o", []))
+        m.addItem(item("Move", Selector(("selectMoveTool:")), "v", []))
         m.addItem(.separator())
         m.addItem(item("Swap Colours", Selector(("swapColors:")), "x", []))
         m.addItem(.separator())
