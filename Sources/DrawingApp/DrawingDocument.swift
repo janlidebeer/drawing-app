@@ -337,6 +337,51 @@ final class DrawingDocument {
         onSelectionChanged?()
     }
 
+    // MARK: copy, cut, paste
+
+    /// True when the active layer holds anything that could be copied.
+    var canCopy: Bool { !activeLayer.store.tiles.isEmpty }
+
+    /// The selected pixels of the active layer (its whole content if nothing is selected). Nil if there are none.
+    func copySelection() -> ClipImage? {
+        SelectionClip.copy(from: activeLayer.store, mask: selection)
+    }
+
+    /// Copy, then clear what was copied, as one undo step. Nil if the layer is locked or hidden, or holds nothing.
+    @discardableResult
+    func cutSelection() -> ClipImage? {
+        guard canPaint, let clip = copySelection() else { return nil }
+        if let sel = selection, sel.width == canvasWidth, sel.height == canvasHeight {
+            _ = clearSelected(sel, in: activeLayer)
+        } else {
+            _ = clearActiveLayer()
+        }
+        return clip
+    }
+
+    /// Paste as a new layer above the active one, in one undo step. In place puts it where it was copied from;
+    /// otherwise it is centred. The pasted area becomes the selection and the Move tool is chosen, so it can be
+    /// dragged straight away. False if the layer limit is reached or nothing would land on the canvas.
+    @discardableResult
+    func paste(_ clip: ClipImage, inPlace: Bool) -> Bool {
+        guard canAddLayer else { return false }
+        let w = canvasWidth, h = canvasHeight
+        let ox = inPlace ? clip.x : (w - clip.width) / 2
+        let oy = inPlace ? clip.y : (h - clip.height) / 2
+        let store = TileStore(width: w, height: h)
+        let placed = SelectionClip.place(clip, into: store, atX: ox, atY: oy)
+        if placed.isEmpty { return false }
+        var n = layers.count + 1
+        while layers.contains(where: { $0.info.name == "Pasted \(n)" }) { n += 1 }
+        let info = Manifest.LayerInfo(id: UUID().uuidString.lowercased(), name: "Pasted \(n)")
+        let layer = DocumentLayer(info: info, store: store)
+        layer.dirty = Set(store.tiles.keys)
+        insertAboveActive(layer)
+        setSelection(SelectionMask.rectangle(width: w, height: h, rect: placed))
+        tool = .move
+        return true
+    }
+
     // MARK: moving the selected pixels. Offsets are whole canvas pixels from where the drag started.
 
     private var move: FloatingMove?

@@ -365,6 +365,34 @@ final class CanvasView: MTKView {
         document.setLayerAlphaLock(document.activeIndex, !document.activeLayer.info.alphaLock)
     }
 
+    @objc(copy:) func copySelection(_ sender: Any?) {
+        guard let clip = document.copySelection() else {
+            NSSound.beep()
+            return
+        }
+        ClipboardBridge.write(clip)
+        onStatus?("Copied \(clip.width) x \(clip.height) px")
+    }
+
+    @objc(cut:) func cutSelection(_ sender: Any?) {
+        guard !strokeActive, !moving, let clip = document.cutSelection() else {
+            NSSound.beep()
+            return
+        }
+        ClipboardBridge.write(clip)
+        onEdited?()
+        onStatus?("Cut \(clip.width) x \(clip.height) px")
+    }
+
+    @objc(paste:) func pasteClip(_ sender: Any?) {
+        guard !strokeActive, !moving, let item = ClipboardBridge.read(), document.paste(item.clip, inPlace: item.fromThisApp) else {
+            NSSound.beep()
+            return
+        }
+        onEdited?()
+        reportView()
+    }
+
     @objc func selectEverything(_ sender: Any?) { document.selectAll() }
     @objc func clearSelection(_ sender: Any?) { document.deselect() }
     @objc func invertSelection(_ sender: Any?) { document.invertSelection() }
@@ -449,6 +477,9 @@ extension CanvasView: NSMenuItemValidation {
         case #selector(selectRectangleTool(_:)): item.state = document.tool == .selectRect ? .on : .off; return true
         case #selector(selectEllipseTool(_:)): item.state = document.tool == .selectEllipse ? .on : .off; return true
         case #selector(selectMoveTool(_:)): item.state = document.tool == .move ? .on : .off; return true
+        case #selector(copySelection(_:)): return document.canCopy && !strokeActive && !moving
+        case #selector(cutSelection(_:)): return document.canCopy && document.canPaint && !strokeActive && !moving
+        case #selector(pasteClip(_:)): return ClipboardBridge.hasImage && document.canAddLayer && !strokeActive && !moving
         case #selector(selectEverything(_:)), #selector(invertSelection(_:)): return !strokeActive
         case #selector(clearSelection(_:)): return document.hasSelection && !strokeActive
         case #selector(removeLayer(_:)): return document.canDeleteLayer && !strokeActive

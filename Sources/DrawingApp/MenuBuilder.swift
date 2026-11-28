@@ -73,6 +73,10 @@ enum MenuBuilder {
         let m = NSMenu(title: "Edit")
         m.addItem(item("Undo", Selector(("undo:")), "z"))
         m.addItem(item("Redo", Selector(("redo:")), "z", [.command, .shift]))
+        m.addItem(.separator())
+        m.addItem(item("Cut", Selector(("cut:")), "x"))
+        m.addItem(item("Copy", Selector(("copy:")), "c"))
+        m.addItem(item("Paste", Selector(("paste:")), "v"))
         return m
     }
 
