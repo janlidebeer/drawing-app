@@ -9,7 +9,24 @@ The vision is to create a powerful digital drawing environment that combines the
 The project aims to give digital artists, illustrators, designers and aspiring creatives access to professional creative tools without being restricted by expensive proprietary software, subscription models or a single-device ecosystem.
 
 **The goal is not simply to recreate existing drawing software, but to build an independent creative platform that can evolve beyond it.**
+---
+## Application Preview
 
+Drawing App is currently in active development. The following screenshots showcase early interface prototypes and drawing experiments exploring the application's brush system, colour controls, canvas interaction and layer management.
+
+### Brush and Drawing Experiments
+
+Early testing of brush behaviour, stroke rendering, size and opacity controls.
+
+### Colour and Layer Management
+
+Exploration of colour selection, transparency and layer-based workflows.
+
+### Canvas and Editing Interface
+
+Development of the application's drawing workspace and interactive editing tools.
+
+*Screenshots represent development prototypes and do not necessarily reflect the final interface or completed feature set.*
 ---
 
 ## Vision
